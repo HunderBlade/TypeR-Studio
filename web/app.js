@@ -6857,6 +6857,32 @@
   // prompt, or none to take the text out and redraw what it hid. The picture comes from the
   // person's own key, at Google (Gemini) or fal.ai, and lands on a new layer, aligned on the page.
   const gen = { open: false, prompt: "", focus: false };
+  const oneGeneration = (account) => account?.service === "gemini" && account.oneGeneration;
+  const oneGenerationHint = () => T("Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.");
+  const toggleOneGeneration = () => {
+    const account = Gen.load();
+    if (account.service !== "gemini") return;
+    account.oneGeneration = !account.oneGeneration;
+    if (!Gen.save(account)) toast(keyNotKeptText(), true);
+    else refreshDetectedMargin(account);
+    genAccountRead.at = -Infinity;
+    taskBarKey = "";
+    schedule(false);
+  };
+  const generationControls = () => {
+    const model = genModelButton();
+    const account = Gen.load();
+    if (account.service !== "gemini") return [model];
+    const label = document.createElement("label");
+    label.className = "ctxbar__once";
+    label.title = [oneGenerationHint(), keyLabel(setupKeysOf("One Generation"))].filter(Boolean).join(" · ");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = account.oneGeneration;
+    check.addEventListener("change", toggleOneGeneration);
+    label.append(check, T("One Generation"));
+    return [model, label];
+  };
   // A price in dollars, as the services bill it: cents, or a tenth of a cent for the cheap ones
   const money = (usd) => {
     const digits = usd >= 0.1 ? 2 : usd >= 0.01 ? 3 : 4;
@@ -7312,23 +7338,79 @@
       showGoogle();
     }
     // What comes back brought to the brightness of the page around it
-    const tonesSwitch = document.createElement("input");
-    tonesSwitch.type = "checkbox";
-    tonesSwitch.className = "set__switch";
-    tonesSwitch.checked = saved.matchTones !== false;
-    const tonesRow = document.createElement("label");
-    tonesRow.className = "set__row";
-    const tonesText = document.createElement("span");
-    tonesText.className = "set__text";
-    const tonesName = document.createElement("span");
-    tonesName.className = "set__label";
-    tonesName.textContent = T("Match the page's tones");
-    tonesText.append(tonesName, hint(T("Adapts the generated area's brightness to the page.")));
-    tonesRow.append(tonesText, tonesSwitch);
-    const tonesCard = document.createElement("div");
-    tonesCard.className = "set__card";
-    tonesCard.appendChild(tonesRow);
-    pane.appendChild(tonesCard);
+    const switches = document.createElement("div");
+    switches.className = "set__card";
+    const addSwitch = (name, description, checked) => {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.className = "set__switch";
+      input.checked = checked;
+      const row = document.createElement("label");
+      row.className = "set__row";
+      const text = document.createElement("span");
+      text.className = "set__text";
+      const title = document.createElement("span");
+      title.className = "set__label";
+      title.textContent = name;
+      text.append(title, hint(description));
+      row.append(text, input);
+      switches.appendChild(row);
+      return input;
+    };
+    const onceSwitch = addSwitch(T("One Generation"), oneGenerationHint(), saved.oneGeneration);
+    const advanced = document.createElement("details");
+    advanced.className = "gensettings__advanced";
+    const summary = document.createElement("summary");
+    const customPrompt = document.createElement("span");
+    customPrompt.textContent = T("Custom prompt");
+    summary.append(T("Advanced"), customPrompt);
+    const editor = document.createElement("div");
+    editor.className = "gensettings__prompt";
+    const promptLabel = document.createElement("label");
+    promptLabel.htmlFor = "one-generation-prompt";
+    promptLabel.textContent = T("Text removal prompt");
+    const promptNote = hint(fill(T("Your prompt replaces the default for {mode} only."), { mode: T("One Generation") }));
+    promptNote.id = "one-generation-hint";
+    const prompt = document.createElement("textarea");
+    prompt.id = promptLabel.htmlFor;
+    prompt.setAttribute("aria-describedby", promptNote.id);
+    prompt.dir = "auto";
+    prompt.rows = 10;
+    prompt.maxLength = 32000;
+    prompt.placeholder = Gen.GEMINI_DEFAULT_PROMPT;
+    prompt.value = saved.oneGenerationPrompt;
+    const edit = document.createElement("button");
+    edit.type = "button";
+    // Keep an empty override tied to the current default, even if it changes in an update.
+    const override = () => prompt.value.trim() === Gen.GEMINI_DEFAULT_PROMPT ? "" : prompt.value.trim();
+    const syncPrompt = () => {
+      customPrompt.hidden = !override();
+      edit.textContent = prompt.value.trim() ? T("Reset to Default") : T("Edit default prompt");
+    };
+    edit.addEventListener("click", () => {
+      prompt.value = prompt.value.trim() ? "" : Gen.GEMINI_DEFAULT_PROMPT;
+      syncPrompt();
+      prompt.focus();
+      prompt.setSelectionRange(0, 0);
+      prompt.scrollTop = 0;
+    });
+    prompt.addEventListener("input", syncPrompt);
+    syncPrompt();
+    editor.append(promptLabel, edit, promptNote, prompt);
+    advanced.append(summary, editor);
+    advanced.addEventListener("toggle", () => {
+      if (advanced.open) advanced.scrollIntoView({ block: "nearest" });
+    });
+    switches.appendChild(advanced);
+    const showOnce = () => {
+      onceSwitch.parentElement.hidden = service !== "gemini";
+      advanced.hidden = service !== "gemini" || !onceSwitch.checked;
+    };
+    onceSwitch.addEventListener("change", showOnce);
+    serviceSelect.addEventListener("change", showOnce);
+    showOnce();
+    const tonesSwitch = addSwitch(T("Match the page's tones"), T("Adapts the generated area's brightness to the page."), saved.matchTones !== false);
+    pane.appendChild(switches);
     // The keys, one per service
     const keysTitle = heading(T("API keys"));
     const keysCard = card();
@@ -7455,7 +7537,10 @@
       save: () => {
         Object.keys(keyInputs).forEach((name) => { keys[name] = keyInputs[name].value.trim(); });
         models[service] = modelSelect.value;
-        if (!Gen.save({ service, keys, models, custom, quality, matchTones: tonesSwitch.checked })) toast(keyNotKeptText(), true);
+        const account = { service, keys, models, custom, quality, matchTones: tonesSwitch.checked, oneGeneration: onceSwitch.checked, oneGenerationPrompt: override() };
+        if (!Gen.save(account)) toast(keyNotKeptText(), true);
+        else if (oneGeneration(saved) !== oneGeneration(account)) refreshDetectedMargin(account);
+        genAccountRead.at = -Infinity;
       },
     };
   };
@@ -7539,6 +7624,14 @@
       renderGenTray();
       return;
     }
+    // A One Generation batch can start offline. Only pages that need Gemini
+    // get the tray's reconnect and retry actions.
+    if (job.wholePage && !Gen.ready(job.account)) {
+      const kind = "googleauth";
+      Object.assign(job, { state: "failed", kind, message: generativeMessage({ kind }, job.account) });
+      renderGenTray();
+      return;
+    }
     job.state = "drawing";
     // A model added by its slug gets its price from fal.ai before its picture comes back
     Gen.refreshPrices(job.account);
@@ -7549,6 +7642,7 @@
       const result = await ops.generativeFill({
         doc: job.doc,
         selection: job.selection,
+        wholePage: job.wholePage,
         activeIds: job.activeIds,
         hide: job.hide,
         name: job.name || (job.prompt ? job.prompt.replace(/\s+/g, " ").slice(0, 60) : T("Generative Fill")),
@@ -7557,7 +7651,7 @@
         inPlace: Gen.drawsInPlace(job.account),
         matchTones: job.account.matchTones !== false,
         longest: Gen.longestFor(job.account),
-        pixels: Gen.pixelsFor(job.account),
+        pixels: Gen.pixelsFor(job.account, job.wholePage),
         context: Gen.contextFor(job.account),
         folder: job.folder,
         settle: settleFor(job),
@@ -7567,6 +7661,7 @@
           const picture = await Gen.generate({
             settings: job.account,
             prompt: job.prompt,
+            wholePage: job.wholePage,
             canvas,
             mask: info.mask,
             ratio: info.ratio,
@@ -7636,18 +7731,24 @@
         else if (job.state === "drawing") job.controller.abort();
       }
     });
-    let running = genJobs.filter((job) => job.state === "drawing" || job.state === "aligning").length;
+    const active = genJobs.filter((job) => job.state === "drawing" || job.state === "aligning");
+    let running = active.length;
+    // Gemini serves one request at a time. Leave the other pages as selections until needed.
+    let pageRunning = active.some((job) => job.wholePage);
     const now = Date.now();
     let next = Infinity;
     genJobs.forEach((job) => {
-      if (job.state !== "waiting" || running >= GEN_AT_ONCE) return;
+      if (job.state !== "waiting" || running >= GEN_AT_ONCE || (job.wholePage && pageRunning)) return;
       const until = genPaused[job.account.service] || 0;
       if (until > now) {
         next = Math.min(next, until);
         return;
       }
-      running++;
       runJob(job);
+      if (job.state === "drawing") {
+        running++;
+        if (job.wholePage) pageRunning = true;
+      }
     });
     // A service told to wait: its generations start again on their own
     clearTimeout(genWakeTimer);
@@ -7690,31 +7791,34 @@
     const doc = app.doc;
     const selection = doc && doc.state.selection;
     if (!selection || doc.state.quickMask) return;
-    let account = Gen.load();
-    // Each separate part of the selection gets its own generation, on its own layer, as Remove
+    const account = Gen.load();
+    // By default each separate part gets its own generation, on its own layer, as Remove
     // Text does: the model sees one place at a time. Nothing to describe: the parts on a plain
     // background are filled with that colour at once, as the Bubble Cleaner does, and only the
     // rest goes to the model.
     let plain = [];
     let targets = [selection];
-    if (Mask) {
-      const described = Gen.takesPrompt(account) && gen.prompt.trim();
+    const described = Gen.takesPrompt(account) && gen.prompt.trim();
+    if (Mask && oneGeneration(account)) {
+      if (!described) ({ plain, targets } = onePageTargets(doc, selection));
+    } else if (Mask) {
       const full = ops.selectionFullMask(selection);
       const areas = described ? Mask.split(full, doc.width, doc.height, textLink(doc)) : selectionAreas(doc, full, ops.reshapePage());
       plain = areas.filter((area) => area.plain);
       const art = areas.filter((area) => !area.plain);
-      if (plain.length && !art.length) {
-        fillPlainAreas(doc, plain, "Generative Fill");
-        ops.deselect();
-        schedule(false);
-        return;
-      }
       // A single part keeps the selection as it was drawn
       if (art.length > 1 || plain.length) targets = art.map((area) => ops.maskSelection(area.data, area.width, area.height, area.left, area.top, "mask"));
     }
+    if (!targets.length) {
+      if (plain.length) fillPlainAreas(doc, plain, "Generative Fill", true);
+      schedule(false);
+      return;
+    }
     if (!Gen.ready(account)) {
-      account = await generativeSettings();
-      if (!account || !Gen.ready(account) || app.doc !== doc || doc.state.selection !== selection) return;
+      const ready = await generativeSettings();
+      if (!ready || !Gen.ready(ready) || app.doc !== doc || doc.state.selection !== selection) return;
+      // The service or the way it sees the selection may have changed in Settings.
+      return runGenerative();
     }
     if (!(await agreeToDownload(account)) || app.doc !== doc || doc.state.selection !== selection) return;
     // A paid model, several parts: what it will cost, asked first
@@ -7738,6 +7842,7 @@
         id: ++genJobCount,
         doc,
         selection: target,
+        wholePage: oneGeneration(account),
         // The selection it was asked from: its bar steps aside until it's over
         from: selection,
         activeIds,
@@ -7755,8 +7860,8 @@
     schedule(false);
   };
   // Parts of a selection on a plain background, painted over with that colour on TypeR Clean
-  const fillPlainAreas = (doc, areas, name) => {
-    const result = ops.fillPlain(doc, areas, name);
+  const fillPlainAreas = (doc, areas, name, deselect = false) => {
+    const result = ops.fillPlain(doc, areas, name, deselect);
     if (result && result.hidden) toast(T("Cleaned, but the TypeR Clean layer is hidden. Show it in the Layers panel to see the result."), true);
   };
 
@@ -7785,10 +7890,18 @@
     if (found.blocks || doc === app.doc) cache.set(engine, found);
     return found;
   };
+  // The two-pixel inward feather must fall beyond outlines, including the pale fringe
+  // of a sound effect. Grow only the detection, before applying any hand edits.
+  const detectedMask = (doc, found, types, once) => {
+    const extra = once ? 3 : 0;
+    if (!found.blocks) return TextMask.dilate(found.mask, doc.width, doc.height, textGrow(doc) + extra);
+    const full = TextMask.combineBlocks(doc, found.blocks, types);
+    return extra ? TextMask.dilate(full, doc.width, doc.height, extra) : full;
+  };
   const typedSelection = (step, coalesce) => {
     const doc = app.doc;
     const { blocks, types, found } = step;
-    const full = TextMask.combineBlocks(doc, blocks, types);
+    const full = detectedMask(doc, { blocks }, types, step.once);
     if (step.edits) {
       for (const [start, end, value] of step.edits) full.fill(value, start, end);
     }
@@ -7798,6 +7911,27 @@
     found.blocks = blocks;
     taskBarKey = reviewBarKey = "";
     schedule(false);
+  };
+  // A mode change after Detect Text updates the visible selection from the same raw
+  // detection. Never repeatedly dilate the current selection or grow a manual lasso.
+  const detectedSelections = new WeakMap();
+  const selectDetectedMask = (doc, full, cores, once, coalesce) => {
+    const selection = ops.fullMaskSelection(full, "text");
+    ops.quietSelection(selection, "Detect Text", coalesce);
+    textCores.set(doc, cores);
+    if (selection) detectedSelections.set(selection, { mask: cores, once });
+  };
+  const refreshDetectedMargin = (account) => {
+    const doc = app.doc;
+    if (!TextMask || !doc || textBatch?.review || doc.state.quickMask) return;
+    const once = oneGeneration(account);
+    const step = textStep();
+    if (step) {
+      if (step.once !== once) typedSelection({ ...step, once }, "text-margin");
+      return;
+    }
+    const found = detectedSelections.get(doc.state.selection);
+    if (found && found.once !== once) selectDetectedMask(doc, detectedMask(doc, found, null, once), found.mask, once, "text-margin");
   };
   // Follow Undo/Redo, and remember additions and subtractions separately from
   // the generated masks. A new, unrelated selection ends block editing.
@@ -7906,7 +8040,7 @@
   };
   // The selection's areas, each told whether it lies on a plain background (one colour or a
   // smooth shading), which TypeR paints over itself, without the model
-  const selectionAreas = (doc, full, page) => Mask.areasOf(full, page.data, doc.width, doc.height, textLink(doc), textGrow(doc));
+  const selectionAreas = (doc, full, page, least) => Mask.areasOf(full, page.data, doc.width, doc.height, textLink(doc), textGrow(doc), least);
   const detectOrCancel = () => textFind.controller ? textFind.controller.abort() : selectText();
   // While the text is looked for, a small note at the bottom left of the page: nothing waits on it
   const selectText = async () => {
@@ -7956,66 +8090,91 @@
       return;
     }
     if (ops.reshapePage().key !== page.key || page.width !== doc.width || page.height !== doc.height || TextMask.load().engine !== engine) return;
+    const once = oneGeneration(Gen && Gen.load());
     if (found.blocks) {
       if (!found.blocks.length) return toast(T("No text found on this page."));
       gen.open = false;
-      typedSelection({ found, blocks: found.blocks, types });
+      typedSelection({ found, blocks: found.blocks, types, once });
       return;
     }
     const mask = found.mask;
-    const grown = TextMask.dilate(mask, doc.width, doc.height, textGrow(doc));
+    const grown = detectedMask(doc, found, types, once);
     const areas = selectionAreas(doc, grown, page);
     if (!areas.length) {
       toast(T("No text found on this page."));
       return;
     }
-    ops.quietSelection(ops.fullMaskSelection(grown, "text"), "Detect Text");
-    textCores.set(doc, mask);
+    selectDetectedMask(doc, grown, mask, once);
     const plain = areas.filter((area) => area.plain).length;
     toast(fill(T("{count} text areas: {plain} on a plain background, {art} over the art."), { count: areas.length, plain, art: areas.length - plain }), true);
     gen.open = false;
     taskBarKey = "";
     schedule(false);
   };
-  // Remove Text: the selection split into its areas. Those on a plain background are painted
-  // over with it at once (one colour or a shading), on TypeR Clean, in one step; those over the
-  // art are redrawn by Generative Fill with its model, each on its own layer in a "Text removed"
-  // folder.
+  // Check even tiny marks before deciding the entire selection can be painted locally.
+  // If any part needs drawing, keep the page and the original selection intact for Gemini.
+  const onePageTargets = (doc, selection, mask) => {
+    const target = selection || ops.fullMaskSelection(mask, "text", doc);
+    if (!target) return { plain: [], targets: [] };
+    const full = mask || ops.selectionFullMask(selection, doc);
+    const areas = selectionAreas(doc, full, ops.reshapePage(null, doc), 1);
+    if (areas.length && areas.every((area) => area.plain)) return { plain: areas, targets: [] };
+    return { plain: [], targets: [target] };
+  };
+  // The batch can pass the detector's page mask directly, without changing the open selection.
+  const removalTargets = (doc, which, account, selection, mask) => {
+    if (oneGeneration(account) && which === "all") return onePageTargets(doc, selection, mask);
+    const full = mask || ops.selectionFullMask(selection, doc);
+    const areas = selectionAreas(doc, full, ops.reshapePage(null, doc));
+    const plain = which === "art" ? [] : areas.filter((area) => area.plain);
+    const art = which === "plain" ? [] : areas.filter((area) => !area.plain);
+    if (oneGeneration(account) && art.length) {
+      // Only Over the Art still excludes plain backgrounds, even on the same page.
+      const selected = new Uint8Array(full.length);
+      for (const area of art) {
+        for (let y = 0; y < area.height; y++) {
+          const row = (area.top + y) * doc.width + area.left;
+          for (let x = 0; x < area.width; x++) {
+            if (area.data[y * area.width + x]) selected[row + x] = full[row + x];
+          }
+        }
+      }
+      return { plain, targets: [ops.fullMaskSelection(selected, "text", doc)].filter(Boolean) };
+    }
+    return { plain, targets: art.map((area) => ops.maskSelection(area.data, area.width, area.height, area.left, area.top, "text")) };
+  };
   // `which`: "all", "art" (over the art only) or "plain" (plain backgrounds only).
   const removeText = async (which = "all") => {
     if (!TextMask || pixelsOnly()) return;
     const doc = app.doc;
     const selection = doc && doc.state.selection;
     if (!selection || doc.state.quickMask) return;
-    const full = ops.selectionFullMask(selection);
-    const areas = selectionAreas(doc, full, ops.reshapePage());
-    const plain = which === "art" ? [] : areas.filter((area) => area.plain);
-    const art = which === "plain" ? [] : areas.filter((area) => !area.plain);
-    if (!plain.length && !art.length) {
+    const account = Gen && Gen.load();
+    const { plain, targets } = removalTargets(doc, which, account, selection);
+    if (!plain.length && !targets.length) {
       toast(which === "art" ? T("No text over the art in the selection.") : which === "plain" ? T("No text on a plain background in the selection.") : T("Nothing to fill."));
       return;
     }
-    let account = null;
-    if (art.length) {
+    if (targets.length) {
       if (!Gen) return;
-      account = Gen.load();
       if (!Gen.ready(account)) {
-        account = await generativeSettings();
-        if (!account || !Gen.ready(account) || app.doc !== doc || doc.state.selection !== selection) return;
+        const ready = await generativeSettings();
+        if (!ready || !Gen.ready(ready) || app.doc !== doc || doc.state.selection !== selection) return;
+        return removeText(which);
       }
       if (!(await agreeToDownload(account)) || app.doc !== doc || doc.state.selection !== selection) return;
       // A paid model, several areas: what it will cost, asked first
       const price = Gen.priceOf(account, account.service, Gen.modelOf(account));
-      if (art.length > 1 && price && !price.free && price.usd > 0) {
+      if (targets.length > 1 && price && !price.free && price.usd > 0) {
         const answer = await dialog({
           title: T("Remove Text"),
-          body: fill(T("{count} areas over the art will be redrawn with {model}, for about {total} billed by {service}."), { count: art.length, model: modelName(account), total: money(price.usd * art.length), service: serviceName(account.service) }),
+          body: fill(T("{count} areas over the art will be redrawn with {model}, for about {total} billed by {service}."), { count: targets.length, model: modelName(account), total: money(price.usd * targets.length), service: serviceName(account.service) }),
           ok: T("Remove Text"),
         });
         if (!answer || app.doc !== doc || doc.state.selection !== selection) return;
       }
     }
-    handOutRemoval(doc, plain, art, account, false);
+    handOutRemoval(doc, plain, targets, account, false, selection);
     // Its work is handed out: the selection goes, so it isn't removed twice
     ops.deselect();
     schedule(false);
@@ -8023,20 +8182,21 @@
   // Remove Text's work on `doc`: plain backgrounds filled now, the art handed to Generative
   // Fill, each area on its own layer in a "Text removed" folder. `patient`: it waits out a
   // service that says too many requests, instead of failing.
-  const handOutRemoval = (doc, plain, art, account, patient) => {
-    if (plain.length) fillPlainAreas(doc, plain, "Remove Text");
-    if (!art.length) return;
+  const handOutRemoval = (doc, plain, targets, account, patient, selection) => {
+    if (plain.length) fillPlainAreas(doc, plain, "Remove Text", Boolean(selection) && !targets.length);
+    if (!targets.length || !account) return;
     const folder = { name: T("Text removed"), id: null };
     const activeIds = doc.state.activeIds.slice();
-    art.forEach((area, index) => {
+    targets.forEach((selection, index) => {
       genJobs.push({
         id: ++genJobCount,
         doc,
-        selection: ops.maskSelection(area.data, area.width, area.height, area.left, area.top, "text"),
+        selection,
+        wholePage: oneGeneration(account),
         activeIds,
         size: [doc.width, doc.height],
         prompt: "",
-        name: fill(T("Text removed {number}"), { number: index + 1 }),
+        name: oneGeneration(account) ? T("One Generation") : fill(T("Text removed {number}"), { number: index + 1 }),
         folder,
         account,
         patient,
@@ -8074,6 +8234,8 @@
         now.service = name;
         now.models[name] = id;
         if (!Gen.save(now)) toast(keyNotKeptText(), true);
+        else refreshDetectedMargin(now);
+        genAccountRead.at = -Infinity;
         taskBarKey = "";
         schedule(false);
       };
@@ -8156,7 +8318,7 @@
     main.className = "ctxbar__gen";
     main.innerHTML = ICON.clean;
     main.append(T("Remove Text"));
-    main.title = T("Plain backgrounds are filled at once, the art is redrawn by Generative Fill");
+    main.title = oneGeneration(Gen.load()) ? oneGenerationHint() : T("Plain backgrounds are filled at once, the art is redrawn by Generative Fill");
     main.addEventListener("click", () => removeText("all"));
     const more = moreButton(T("Remove Text options"), () => [
       { label: "Remove All Text", action: () => removeText("all") },
@@ -8299,7 +8461,7 @@
         const text = document.createElement("div");
         text.className = "gentray__text";
         const what = document.createElement("b");
-        what.textContent = job.prompt || T("Remove the text");
+        what.textContent = job.prompt || (job.wholePage ? T("One Generation") : T("Remove the text"));
         const status = document.createElement("span");
         status.textContent = app.docs.length > 1 ? `${job.doc.name} · ${genStatus(job)}` : genStatus(job);
         status.title = status.textContent;
@@ -8323,7 +8485,9 @@
           if (job.kind === "key" || job.kind === "nokey" || job.kind === "adobeauth" || job.kind === "googleauth") actions.appendChild(iconButton("key", T("Generative Fill settings"), false, () => generativeSettings()));
           if (app.docs.includes(job.doc)) {
             actions.appendChild(iconButton("redo", T("Try again"), false, () => {
-              Object.assign(job, { state: "waiting", message: "", kind: "", cost: null, started: 0, ended: 0, percent: 0, download: null, controller: new AbortController(), account: Gen.load() });
+              // Retrying a whole page must never send it to a different service.
+              const account = job.wholePage ? job.account : Gen.load();
+              Object.assign(job, { state: "waiting", message: "", kind: "", cost: null, started: 0, ended: 0, percent: 0, download: null, controller: new AbortController(), account });
               startJobs();
               renderGenTray();
             }));
@@ -8434,7 +8598,7 @@
     }
     // A selection made by Detect Text: Remove Text, which sends the art alone to Generative Fill
     if (textSelection()) {
-      taskBar.append(...removeTextButton(), separator(), genModelButton(), separator(), deselect, separator(), hide);
+      taskBar.append(...removeTextButton(), separator(), ...generationControls(), separator(), deselect, separator(), hide);
       return;
     }
     if (!gen.open) {
@@ -8488,9 +8652,8 @@
     go.className = "btn btn--main btn--small";
     go.textContent = T("Generate");
     go.addEventListener("click", runGenerative);
-    const modelPick = genModelButton();
     const settingsButton = iconButton("settings", T("Generative Fill settings"), false, () => generativeSettings());
-    taskBar.append(back, modelPick, input, go, settingsButton, separator(), deselect, separator(), hide);
+    taskBar.append(back, ...generationControls(), input, go, settingsButton, separator(), deselect, separator(), hide);
     if (gen.focus) {
       gen.focus = false;
       requestAnimationFrame(() => (promptless ? go : input).focus());
@@ -8511,7 +8674,7 @@
       return;
     }
     const account = Gen && genAccount();
-    const key = JSON.stringify(["selection", textSelection(), tokenOf(textStep()), gen.open, settings.spellcheck, Boolean(Gen), Boolean(Gen) && [account.service, Gen.modelOf(account), account.custom]]);
+    const key = JSON.stringify(["selection", textSelection(), tokenOf(textStep()), gen.open, settings.spellcheck, Boolean(Gen), Boolean(Gen) && [account.service, Gen.modelOf(account), account.custom, account.oneGeneration]]);
     if (key !== taskBarKey) {
       const typing = taskBar.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
       taskBarKey = key;
@@ -8715,6 +8878,11 @@
       all.indeterminate = count > 0 && count < pages.length;
       buttons.forEach((button) => { button.disabled = !count; });
       if (inputs && inputs.model) inputs.model.disabled = inputs.which.value === "plain";
+      if (inputs?.once) {
+        const hidden = inputs.model.disabled || !inputs.model.value.startsWith("gemini|");
+        inputs.once.parentElement.hidden = hidden;
+        inputs.once.parentElement.nextElementSibling.hidden = hidden;
+      }
     };
     all.addEventListener("change", () => {
       pages.forEach(({ box }) => { box.checked = all.checked; });
@@ -8725,6 +8893,7 @@
     const current = Gen ? `${account.service}|${Gen.modelOf(account)}` : "";
     const fields = [{ id: "which", label: T("Text to remove"), value: Gen ? (["all", "art", "plain"].includes(saved.which) ? saved.which : "all") : "plain", options: Gen ? [["all", T("All the text")], ["art", T("Only Over the Art (Generative Fill)")], ["plain", T("Only on Plain Backgrounds")]] : [["plain", T("Only on Plain Backgrounds")]] }];
     if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices, hint: (value) => removalPrice(accountFor(value)) });
+    if (Gen?.SERVICES.gemini) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: oneGenerationHint });
     const answer = (values, review) => {
       const docs = pages.filter(({ box, doc, ref }) => box.checked && (ref ? chapter && chapter.pages.includes(ref) : app.docs.includes(doc))).map(({ doc, ref }) => (ref ? { ref } : { doc }));
       if (!values || !docs.length) {
@@ -8738,7 +8907,7 @@
       } catch (error) {
         // Asked again next time
       }
-      resolve({ docs, which, model, review });
+      resolve({ docs, which, model, review, once: inputs.once?.checked });
     };
     dialog({
       title: T("Remove Text on Several Pages"),
@@ -8749,6 +8918,7 @@
       ready: (found) => {
         inputs = found;
         inputs.which.addEventListener("change", sync);
+        inputs.model?.addEventListener("change", sync);
       },
     }).then((values) => answer(values, Boolean(values && values.also)));
     ui.modal.classList.add("modal--tbatch");
@@ -8778,12 +8948,14 @@
     let account = null;
     if (Gen && choice.which !== "plain") {
       account = accountFor(choice.model);
-      if (!Gen.ready(account)) {
+      // One Generation may finish every page locally, even without a Google session.
+      if (!(account.service === "gemini" && choice.once) && !Gen.ready(account)) {
         await generativeSettings();
         // The keys as they're now, the model as chosen
         account = accountFor(choice.model);
         if (!Gen.ready(account)) return;
       }
+      if (account.service === "gemini") account.oneGeneration = choice.once;
       if (!(await agreeToDownload(account))) return;
     }
     // A page of the chapter opened meanwhile is an open page like the others
@@ -9046,7 +9218,7 @@
         if (textBatch !== batch) return;
         // Skipped meanwhile, or closed
         if (page.state !== "finding") continue;
-        page.mask = found.blocks ? TextMask.combineBlocks(pixels, found.blocks, batch.detection.types) : TextMask.dilate(found.mask, pixels.width, pixels.height, textGrow(doc));
+        page.mask = detectedMask(pixels, found, batch.detection.types, oneGeneration(batch.account));
         if (batch.review && found.blocks) page.found = found;
         page.cores = found.mask;
         page.state = "found";
@@ -9078,10 +9250,9 @@
     if (!batch.review) finishTextBatch(batch);
   };
   // What a page's text becomes: plain backgrounds filled, the art handed to Generative Fill
-  const removeBatchAreas = (batch, page, areas) => {
-    const plain = batch.which === "art" ? [] : areas.filter((area) => area.plain);
-    const art = batch.which === "plain" || !batch.account ? [] : areas.filter((area) => !area.plain);
-    handOutRemoval(page.doc, plain, art, batch.account, true);
+  const removeBatchAreas = (batch, page, selection, mask) => {
+    const { plain, targets } = removalTargets(page.doc, batch.which, batch.account, selection, mask);
+    handOutRemoval(page.doc, plain, targets, batch.account, true, selection);
     page.state = "done";
   };
   // Start Now: the text found is removed at once, once nothing is under way on that page
@@ -9101,7 +9272,7 @@
       page.message = T("The page changed size meanwhile.");
       return;
     }
-    removeBatchAreas(batch, page, selectionAreas(doc, mask, ops.reshapePage(null, doc)));
+    removeBatchAreas(batch, page, null, mask);
   };
   const finishTextBatch = (batch, stopped) => {
     if (textBatch !== batch) return;
@@ -9195,7 +9366,7 @@
       const doc = page.doc;
       const selection = doc.state.quickMask ? null : doc.state.selection;
       if (!skip && selection) {
-        removeBatchAreas(batch, page, selectionAreas(doc, ops.selectionFullMask(selection), ops.reshapePage()));
+        removeBatchAreas(batch, page, selection);
         ops.deselect();
       } else {
         page.state = "skipped";
@@ -9252,11 +9423,10 @@
       page.state = "review";
       fitUnderReviewBar(doc);
       if (page.found?.blocks.length) {
-        typedSelection({ found: page.found, blocks: page.found.blocks, types: batch.detection.types });
+        typedSelection({ found: page.found, blocks: page.found.blocks, types: batch.detection.types, once: oneGeneration(batch.account) });
         page.found = null;
       } else if (mask.some((value) => value)) {
-        ops.quietSelection(ops.fullMaskSelection(mask, "text"), "Detect Text");
-        if (cores) textCores.set(doc, cores);
+        selectDetectedMask(doc, mask, cores, oneGeneration(batch.account));
       } else toast(T("No text found on this page."));
       renderGenTray();
       schedule(false);
@@ -22780,6 +22950,7 @@
       { label: "Fill with Background Colour", keys: "Cmd+Backspace", enabled: () => hasSelection() || Boolean(maskPainting()) || fillsTexts(), action: () => fillSelectionCheck(toRgb(app.bg)) },
       { label: "Content-Aware Fill…", keys: "Shift+Backspace", enabled: hasSelection, action: contentAwareFill },
       { label: "Generative Fill…", enabled: () => Boolean(Gen) && hasSelection(), action: openGenerative },
+      ...(Gen?.SERVICES.gemini ? [{ label: "One Generation", keys: "Alt+Shift+G", enabled: () => genAccount().service === "gemini", check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
       ...(TextMask ? [{ label: "Remove Text on Several Pages…", enabled: hasDoc, action: startTextBatch }] : []),
       { label: "Clear", keys: "Backspace", enabled: () => hasSelection() || hasLayer(), action: () => clearOrDelete() },
       // What the Pen's path becomes (pen.js): also in the Pen's options bar, and on a right click
