@@ -6821,11 +6821,11 @@
     const texts = box ? activeTexts() : [];
     const moving = (gesture && gesture.moved) || (app.doc && app.doc.live);
     // A page under review has its own bar, at the top
-    if (!settings.taskBar || Shell.touch || moving || reviewShown()) {
+    if (!settings.taskBar || (Shell.touch && !textStep()) || moving || reviewShown()) {
       taskBar.hidden = true;
       return;
     }
-    if (!texts.length) {
+    if (!texts.length || textStep()) {
       placeSelectionBar();
       return;
     }
@@ -7765,7 +7765,119 @@
   // Select > Text: the page, without its texts, goes to the text detection model; where it
   // finds letters becomes the selection, a little grown so their edges and outlines go too. Its
   // answer is kept while the page's pixels don't change: asking again costs nothing.
-  const textFind = { running: false, landing: false, doc: null, data: null, confidence: null, mask: null };
+  const textFind = { running: false, landing: false, controller: null };
+  // Background pages drop their sampled pixels. Their immutable layer signature
+  // survives, so switching tabs neither keeps an RGBA copy nor loses corrections.
+  const detections = new WeakMap();
+  const textSteps = new WeakMap();
+  let typeMode = TextMask?.load().engine === "typer";
+  const textStep = (doc = app.doc) => doc && (typeMode || (textBatch?.review && textBatch.detection.engine === "typer")) && textSteps.get(doc.history[doc.historyIndex]);
+  const detectPage = async (doc, pixels, options) => {
+    const { engine, confidence } = options;
+    const key = [pixels.width, pixels.height, pixels.key, engine, confidence].join("|");
+    let cache = detections.get(doc);
+    if (!cache) detections.set(doc, cache = new Map());
+    const held = cache.get(engine);
+    if (held?.key === key) return held;
+    const found = await TextMask.detect(pixels, { ...options, grow: textGrow(doc) });
+    found.key = key;
+    // Keep at most one result per engine. Only TypeR has corrections.
+    if (found.blocks || doc === app.doc) cache.set(engine, found);
+    return found;
+  };
+  const typedSelection = (step, coalesce) => {
+    const doc = app.doc;
+    const { blocks, types, found } = step;
+    const full = TextMask.combineBlocks(doc, blocks, types);
+    if (step.edits) {
+      for (const [start, end, value] of step.edits) full.fill(value, start, end);
+    }
+    const selection = ops.fullMaskSelection(full, "text");
+    ops.quietSelection(selection, "Detect Text", coalesce);
+    textSteps.set(doc.history[doc.historyIndex], step);
+    found.blocks = blocks;
+    taskBarKey = reviewBarKey = "";
+    schedule(false);
+  };
+  // Follow Undo/Redo, and remember additions and subtractions separately from
+  // the generated masks. A new, unrelated selection ends block editing.
+  const syncTextStep = () => {
+    const doc = app.doc;
+    if (!doc) return;
+    const current = doc.history[doc.historyIndex];
+    const step = textSteps.get(current);
+    if (step) {
+      step.found.blocks = step.blocks;
+      return;
+    }
+    if (!current || !["Add to Selection", "Subtract from Selection", "Intersect Selection"].includes(current.name)) return;
+    const before = doc.history[doc.historyIndex - 1];
+    const prior = textSteps.get(before);
+    if (!prior || !before.state.selection || !doc.state.selection) return;
+    const old = ops.selectionFullMask(before.state.selection), next = ops.selectionFullMask(doc.state.selection);
+    // Runs keep a large lasso cheap even on a long strip.
+    const edits = prior.edits ? prior.edits.slice() : [];
+    for (let i = 0; i < next.length;) {
+      if (old[i] === next[i]) { i++; continue; }
+      const start = i, value = next[i++];
+      while (i < next.length && old[i] !== next[i] && next[i] === value) i++;
+      edits.push([start, i, value]);
+    }
+    textSteps.set(current, { ...prior, edits });
+  };
+  const typeNames = ["Bubbles", "Outside bubbles", "SFX", "Text on objects"];
+  const typeLetters = ["B", lang === "fr" ? "H" : "F", "S", "O"];
+  const typeLabel = (i) => i === 3 ? T("Text on objects (signs, screens, clothing…)") : T(typeNames[i]);
+  const toggleType = (i) => {
+    const step = textStep();
+    if (!step || pageBusy()) return;
+    const types = step.types.slice();
+    types[i] = !types[i];
+    TextMask.setTypes(types);
+    if (reviewShown()) textBatch.detection.types = types;
+    typedSelection({ ...step, types }, "text-types");
+  };
+  const typeChecks = (step) => {
+    const group = document.createElement("div");
+    group.className = "text-types";
+    const types = step ? step.types : TextMask.load().types;
+    typeNames.forEach((name, i) => {
+      const label = document.createElement("label");
+      label.title = typeLabel(i) + (step ? " (" + keyLabel("Alt+" + (i + 1)) + ")" : "");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = types[i];
+      input.addEventListener("change", () => {
+        if (step) toggleType(i);
+        else {
+          types[i] = input.checked;
+          TextMask.setTypes(types);
+        }
+      });
+      const badge = document.createElement("b");
+      badge.dataset.kind = i;
+      badge.textContent = typeLetters[i];
+      label.append(input, badge, T(name));
+      if (step) label.append(" (" + step.blocks.filter((b) => b.type === i).length + ")");
+      group.append(label);
+    });
+    return group;
+  };
+  const editBlock = (step, block, type) => {
+    if (textStep() !== step || pageBusy() || type === block.type) return;
+    const blocks = TextMask.correctBlock(step.blocks, block, type);
+    typedSelection({ ...step, blocks }, "text-blocks");
+  };
+  const blockMenu = (event, step, block) => {
+    const items = typeNames.map((label, type) => ({
+      label, tooltip: typeLabel(type) + " (" + (type + 1) + ")", keys: String(type + 1),
+      check: () => block.type === type, action: () => editBlock(step, block, type),
+    }));
+    items.push(null, { label: "Remove", keys: "Delete", action: () => editBlock(step, block, -1) });
+    openContextMenu(event.clientX, event.clientY, items);
+    contextMenu.textBlock = { step, block };
+  };
+
   // Where the detection found a page's letters, before they were grown: what tells apart two
   // texts the selection joins, so a click leaves out only the one under it
   const textCores = new WeakMap();
@@ -7780,9 +7892,11 @@
   // is grown by `link` to be joined). Further apart, as the eye sees them, they're two areas: a
   // sound effect beside a balloon, two sound effects across a panel's border.
   const textLink = (doc) => Math.max(1, Math.round(textGrow(doc) / 2));
-  const textMaskMessage = (error) => {
+  const textMaskMessage = (error, engine) => {
     const detail = error && error.detail ? ` (${error.detail})` : "";
     switch (error && error.kind) {
+      case "download": return fill(T("{model} couldn't be downloaded. Check the connection and try again."), { model: engine === "typer" ? "TypeR" : "SafInk" });
+      case "local": return (engine === "typer" ? "TypeR" : "SafInk") + " · " + T("The text detection didn't go through.") + detail;
       case "network": return T("The text detection couldn't be reached.");
       case "key": return T("The text detection refused the request.") + detail;
       case "quota": return error.retry ? fill(T("Too many pages sent to the text detection for now. Try again in {seconds} s."), { seconds: error.retry }) : T("Too many pages sent to the text detection for now. Try again in a moment.");
@@ -7793,6 +7907,7 @@
   // The selection's areas, each told whether it lies on a plain background (one colour or a
   // smooth shading), which TypeR paints over itself, without the model
   const selectionAreas = (doc, full, page) => Mask.areasOf(full, page.data, doc.width, doc.height, textLink(doc), textGrow(doc));
+  const detectOrCancel = () => textFind.controller ? textFind.controller.abort() : selectText();
   // While the text is looked for, a small note at the bottom left of the page: nothing waits on it
   const selectText = async () => {
     if (!TextMask || textFind.running || textFind.landing || pixelsOnly()) return;
@@ -7803,32 +7918,32 @@
     const doc = app.doc;
     if (!doc || doc.state.quickMask) return;
     const page = ops.reshapePage();
-    const { confidence } = TextMask.load();
-    let mask = textFind.doc === doc && textFind.data === page.data && textFind.confidence === confidence ? textFind.mask : null;
-    if (!mask) {
-      textFind.running = true;
-      const task = background(onPage(T("Finding the text…"), doc));
+    const { confidence, engine, types } = TextMask.load();
+    typeMode = engine === "typer";
+    let found;
+    textFind.controller = new AbortController();
+    textFind.running = true;
+    const task = background(onPage(T("Finding the text…"), doc));
+    taskBarKey = "";
+    renderOptions();
+    schedule(false);
+    try {
+      found = await detectPage(doc, page, {
+        confidence, engine, signal: textFind.controller.signal,
+        progress: ({ phase, loaded, total }) => task.say(onPage(phase === "download"
+          ? fill(T("Downloading the model… {percent} %"), { percent: Math.floor(100 * loaded / total) })
+          : T("Finding the text…"), doc)),
+      });
+    } catch (error) {
+      if (error?.name !== "AbortError") toast(textMaskMessage(error, engine), true);
+      return;
+    } finally {
+      textFind.running = false;
+      textFind.controller = null;
+      task.done();
       taskBarKey = "";
       renderOptions();
       schedule(false);
-      try {
-        const found = await TextMask.detect(page, { confidence });
-        mask = found.mask;
-        Object.assign(textFind, { doc, data: page.data, confidence, mask });
-        console.info(`TypeR web: the text detection found ${found.count === null ? "?" : found.count} texts in ${found.seconds === null ? "?" : found.seconds} s`);
-      } catch (error) {
-        if (!error || error.name !== "AbortError") {
-          console.warn("TypeR web: Detect Text failed", error);
-          toast(textMaskMessage(error), true);
-        }
-        return;
-      } finally {
-        textFind.running = false;
-        task.done();
-        taskBarKey = "";
-        renderOptions();
-        schedule(false);
-      }
     }
     // Found while something is under way on the page: the selection comes once it's over
     textFind.landing = true;
@@ -7840,6 +7955,14 @@
       toast(fill(T("The text of {name} is found: choose Detect Text again on it."), { name: doc.name }));
       return;
     }
+    if (ops.reshapePage().key !== page.key || page.width !== doc.width || page.height !== doc.height || TextMask.load().engine !== engine) return;
+    if (found.blocks) {
+      if (!found.blocks.length) return toast(T("No text found on this page."));
+      gen.open = false;
+      typedSelection({ found, blocks: found.blocks, types });
+      return;
+    }
+    const mask = found.mask;
     const grown = TextMask.dilate(mask, doc.width, doc.height, textGrow(doc));
     const areas = selectionAreas(doc, grown, page);
     if (!areas.length) {
@@ -8004,6 +8127,28 @@
     const count = pickedDocs().length;
     return { label: "Remove Text on Several Pages…", title: () => (count ? fill(T("Remove Text on {count} Pages…"), { count }) : "Remove Text on Several Pages…"), action: () => startTextBatch() };
   };
+  const chooseDetection = (engine) => {
+    textFind.controller?.abort();
+    TextMask.setEngine(engine);
+    typeMode = engine === "typer";
+    taskBarKey = "";
+    renderOptions();
+    schedule(false);
+  };
+  const engineItem = (engine, label, title) => ({
+    label, title, check: () => TextMask.load().engine === engine, action: () => chooseDetection(engine),
+  });
+  const engineItems = [
+    engineItem("typer", "TypeR", () => "TypeR · " + T("Recommended · Local · 68 MB")),
+    engineItem("safink", "SafInk", () => "SafInk · " + T("Local · 117 MB") + " · CC BY-NC 4.0"),
+    engineItem("online", "Online (Temizle API, free)", () => T("Online (Temizle API, free)") + " · SafInk"),
+  ];
+  const detectionTitle = () => engineItems.find((item) => item.check()).title();
+  const detectionHint = () => TextMask.load().engine === "typer" ? T("Designed for TypeR") : T("Filtering by type requires TypeR.");
+  const detectionOptions = () => [
+    { heading: T("Detection engine") }, ...engineItems, { heading: detectionHint() },
+    null, batchItem(),
+  ];
   // Remove Text in the selection's bar, its menu for the part to take
   const removeTextButton = () => {
     const main = document.createElement("button");
@@ -8018,7 +8163,7 @@
       { label: "Only Over the Art (Generative Fill)", action: () => removeText("art") },
       { label: "Only on Plain Backgrounds", action: () => removeText("plain") },
       null,
-      batchItem(),
+      ...detectionOptions(),
     ]);
     return [main, more];
   };
@@ -8039,9 +8184,9 @@
       find.type = "button";
       find.className = "ctxbar__gen";
       find.innerHTML = ICON.sparkles;
-      find.append(textFind.running ? T("Finding the text…") : T("Detect Text"));
-      find.disabled = textFind.running;
-      find.addEventListener("click", () => selectText());
+      find.append(textFind.running ? T("Cancel") : T("Detect Text"));
+      find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle() + " · " + detectionHint();
+      find.addEventListener("click", detectOrCancel);
       const line = document.createElement("span");
       line.className = "ctxbar__sep";
       const hide = iconButton("close", T("Hide the contextual task bar"), false, () => setTaskBar(false));
@@ -8049,7 +8194,7 @@
       taskBar.append(taskBarGrip(), find);
       // Detect Text's ▾: Remove Text on several pages, the open ones, those picked in the tabs, or
       // more added from its window, with or without a look at each first
-      const more = moreButton(`${T("Detect Text options")} · ${fill(T("{key} or Shift + click the tabs to pick the pages"), { key: IS_MAC ? "Cmd" : "Ctrl" })}`, () => [batchItem()]);
+      const more = moreButton(`${T("Detect Text options")} · ${fill(T("{key} or Shift + click the tabs to pick the pages"), { key: IS_MAC ? "Cmd" : "Ctrl" })}`, detectionOptions);
       more.disabled = textFind.running;
       taskBar.append(more, line, hide);
     }
@@ -8257,7 +8402,7 @@
     if (!promptless) gen.prompt = values.prompt;
     runGenerative();
   };
-  const textSelection = () => Boolean(TextMask && app.doc && app.doc.state.selection && app.doc.state.selection.source === "text");
+  const textSelection = () => Boolean(textStep() || (TextMask && app.doc?.state.selection?.source === "text"));
   const buildSelectionBar = () => {
     const separator = () => {
       const line = document.createElement("span");
@@ -8274,8 +8419,16 @@
     deselect.className = "ctxbar__gen";
     deselect.textContent = T("Deselect");
     deselect.title = `${T("Deselect")} (${keyLabel("Cmd+D")})`;
-    deselect.addEventListener("click", () => ops.deselect());
-    if (!Gen) {
+    deselect.addEventListener("click", () => app.doc.state.selection ? ops.deselect() : ops.quietSelection(null, "Deselect"));
+    const step = textStep();
+    if (step) taskBar.append(typeChecks(step));
+    else if (textSelection() && TextMask.load().engine !== "typer") {
+      const note = document.createElement("small");
+      note.className = "text-engine-note";
+      note.textContent = detectionHint();
+      taskBar.append(note);
+    }
+    if (!Gen || (step && !app.doc.state.selection)) {
       taskBar.append(deselect, separator(), hide);
       return;
     }
@@ -8346,19 +8499,19 @@
   const placeSelectionBar = () => {
     const doc = app.doc;
     const selection = doc && doc.state.selection;
-    if (!selection && TextMask && TextMask.available() && TEXT_BAR_TOOLS.has(app.tool) && doc && !doc.state.quickMask && !gesture && !polygon && !transformOf() && !cropOf() && !warpedLayer() && !pixelsOnly()) {
+    if (!selection && !textStep() && TextMask && TEXT_BAR_TOOLS.has(app.tool) && doc && !doc.state.quickMask && !gesture && !polygon && !transformOf() && !cropOf() && !warpedLayer() && !pixelsOnly()) {
       placeTextBar(doc);
       return;
     }
     // A selection being generated has nothing left to ask: the bar leaves the tray in view, and
     // comes back once it's over, or with the next selection
     const generating = selection && genJobs.some((job) => job.from === selection && job.state !== "done" && job.state !== "failed");
-    if (!selection || generating || doc.state.quickMask || gesture || polygon || transformOf() || cropOf() || warpedLayer()) {
+    if ((!selection && !textStep()) || generating || doc.state.quickMask || gesture || polygon || transformOf() || cropOf() || warpedLayer()) {
       taskBar.hidden = true;
       return;
     }
     const account = Gen && genAccount();
-    const key = JSON.stringify(["selection", textSelection(), gen.open, settings.spellcheck, Boolean(Gen), Boolean(Gen) && [account.service, Gen.modelOf(account), account.custom]]);
+    const key = JSON.stringify(["selection", textSelection(), tokenOf(textStep()), gen.open, settings.spellcheck, Boolean(Gen), Boolean(Gen) && [account.service, Gen.modelOf(account), account.custom]]);
     if (key !== taskBarKey) {
       const typing = taskBar.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
       taskBarKey = key;
@@ -8367,7 +8520,7 @@
       taskBar.prepend(taskBarGrip());
     }
     taskBar.hidden = false;
-    const b = selection.bounds;
+    const b = selection?.bounds || { left: 0, top: 0, right: doc.width, bottom: doc.height };
     const [x0, y0] = toScreen(b.left, b.top);
     const [x1, y1] = toScreen(b.right, b.bottom);
     // Clear of the generations' tray when there's room above the selection
@@ -8381,15 +8534,17 @@
     const find = document.createElement("button");
     find.type = "button";
     find.className = "btn btn--small";
-    find.textContent = textFind.running ? T("Finding the text…") : T("Detect Text");
-    find.disabled = textFind.running;
+    find.textContent = textFind.running ? T("Cancel") : T("Detect Text");
+    find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle() + " · " + detectionHint();
     if (!TextMask.available()) {
       find.classList.add("is-unavailable");
       find.setAttribute("aria-disabled", "true");
       find.title = T("Detect Text isn't available for the moment. Try again later.");
     }
-    find.addEventListener("click", () => selectText());
-    return find;
+    find.addEventListener("click", detectOrCancel);
+    const buttons = document.createDocumentFragment();
+    buttons.append(find, moreButton(T("Detect Text options"), detectionOptions));
+    return buttons;
   };
   // The text detection gone or back: the bars follow
   if (TextMask) {
@@ -8545,7 +8700,11 @@
     const saving = document.createElement("p");
     saving.className = "tbatch__saving";
     saving.textContent = T("Chapter pages are saved as PSD beside the originals and closed.");
-    body.append(intro, head, list, adding, saving);
+    intro.textContent += " " + detectionTitle();
+    body.append(intro);
+    if (TextMask.load().engine === "typer") body.append(typeChecks());
+    else intro.textContent += " · " + detectionHint();
+    body.append(head, list, adding, saving);
     let inputs = null;
     let buttons = [];
     const sync = () => {
@@ -8612,6 +8771,7 @@
     }
     const choice = await askTextBatch(preset.length ? preset : null);
     if (!choice || textBatch) return;
+    const detection = TextMask.load();
     // The chapter's pages are saved where they are: asked now, while the click that started it
     // still allows the browser to ask
     await allowBatchSaves(choice.docs.filter((item) => item.ref).map((item) => item.ref));
@@ -8636,6 +8796,7 @@
       // `ref`: a page of the chapter no tab showed, opened by the batch (`opened`) when its turn
       // comes, saved and closed once done
       pages: items.map((item) => ({ doc: item.doc || null, ref: item.ref || null, opened: false, state: "waiting", tries: 0, mask: null, message: "" })),
+      detection,
       review: choice.review,
       which: choice.which,
       account,
@@ -8881,11 +9042,12 @@
           ops.dropDetached(detached);
           detached = null;
         }
-        const found = await TextMask.detect(pixels, { confidence: TextMask.load().confidence, signal: batch.controller.signal });
+        const found = await detectPage(doc, pixels, { ...batch.detection, signal: batch.controller.signal });
         if (textBatch !== batch) return;
         // Skipped meanwhile, or closed
         if (page.state !== "finding") continue;
-        page.mask = TextMask.dilate(found.mask, pixels.width, pixels.height, textGrow(doc));
+        page.mask = found.blocks ? TextMask.combineBlocks(pixels, found.blocks, batch.detection.types) : TextMask.dilate(found.mask, pixels.width, pixels.height, textGrow(doc));
+        if (batch.review && found.blocks) page.found = found;
         page.cores = found.mask;
         page.state = "found";
         if (!batch.review) await removeFoundText(batch, page);
@@ -8908,7 +9070,7 @@
         }
         console.warn("TypeR web: Detect Text failed on a page", error);
         page.state = "failed";
-        page.message = textMaskMessage(error);
+        page.message = textMaskMessage(error, batch.detection.engine);
       }
       renderGenTray();
       schedule(false);
@@ -9041,7 +9203,7 @@
       }
     } else if (page && page.state === "review") return;
     else if (page && page.state !== "done" && page.state !== "failed") page.state = "skipped";
-    if (page) page.mask = page.cores = null;
+    if (page) page.mask = page.cores = page.found = null;
     batch.at += 1;
     // A page closed meanwhile is passed by; the chapter's closed pages open when they come
     while (batch.at < batch.pages.length && !(batch.pages[batch.at].ref && !batch.pages[batch.at].doc) && !app.docs.includes(batch.pages[batch.at].doc)) {
@@ -9089,7 +9251,10 @@
       }
       page.state = "review";
       fitUnderReviewBar(doc);
-      if (mask.some((value) => value)) {
+      if (page.found?.blocks.length) {
+        typedSelection({ found: page.found, blocks: page.found.blocks, types: batch.detection.types });
+        page.found = null;
+      } else if (mask.some((value) => value)) {
         ops.quietSelection(ops.fullMaskSelection(mask, "text"), "Detect Text");
         if (cores) textCores.set(doc, cores);
       } else toast(T("No text found on this page."));
@@ -9141,9 +9306,10 @@
     reviewBar.append(count, separator());
     if (page.state === "review") {
       // How to correct it, said on hover: the bar stays short, over as little of the page as can be
-      const hint = Shell.touch ? T("Draw to add, tap a text to leave it") : T("Draw to add, Alt to take away, click a text to leave it");
+      const hint = textStep() ? T("Click a block to change its type or remove it.") : Shell.touch ? T("Draw to add, tap a text to leave it") : T("Draw to add, Alt to take away, click a text to leave it");
       const add = iconButton("modeAdd", `${T("Add to selection")} · ${hint}`, app.selectionMode !== "subtract", () => reviewMode("add"));
       const take = iconButton("modeSub", `${T("Subtract from selection")} · ${hint}`, app.selectionMode === "subtract", () => reviewMode("subtract"));
+      if (textStep()) reviewBar.append(typeChecks(textStep()));
       reviewBar.append(add, take);
     } else {
       const state = document.createElement("span");
@@ -9178,7 +9344,7 @@
     }
     const batch = textBatch;
     const left = Math.max(0, Math.ceil((batch.waitUntil - Date.now()) / 1000));
-    const key = JSON.stringify([batch.at, page.state, app.selectionMode, left, page.message]);
+    const key = JSON.stringify([batch.at, page.state, tokenOf(textStep()), app.selectionMode, left, page.message]);
     if (key !== reviewBarKey) {
       reviewBarKey = key;
       buildReviewBar(batch, page, left);
@@ -9197,6 +9363,46 @@
   reviewMarks.className = "review-marks";
   reviewMarks.hidden = true;
   ui.stage.appendChild(reviewMarks);
+  const blockLayer = document.createElement("div");
+  blockLayer.className = "review-marks";
+  ui.stage.appendChild(blockLayer);
+  let shownStep;
+  const placeBlocks = (step) => {
+    blockLayer.hidden = !step;
+    if (!step) {
+      if (shownStep) blockLayer.replaceChildren();
+      shownStep = null;
+      return;
+    }
+    if (shownStep !== step) {
+      shownStep = step;
+      blockLayer.replaceChildren();
+      for (const block of step.blocks) {
+        const frame = document.createElement("button");
+        frame.type = "button";
+        frame.className = "text-block";
+        frame.dataset.kind = block.type;
+        frame.setAttribute("aria-pressed", step.types[block.type]);
+        frame.title = typeLabel(block.type) + " · " + T("Click a block to change its type or remove it.") + " (1–4)";
+        frame.dataset.letter = typeLetters[block.type];
+        frame.setAttribute("aria-label", frame.title);
+        frame.addEventListener("pointerdown", (event) => {
+          if (event.button === 0 && !event.altKey && !event.shiftKey && !spacing && !moveLent(event)) event.stopPropagation();
+        });
+        frame.addEventListener("click", (event) => {
+          if (!event.altKey && !event.shiftKey && !spacing && !moveLent(event)) blockMenu(event, step, block);
+        });
+        blockLayer.append(frame);
+      }
+    }
+    const { zoom } = view();
+    step.blocks.forEach((block, i) => {
+      const [x, y] = toScreen(block.left, block.top);
+      Object.assign(blockLayer.children[i].style, {
+        left: x + "px", top: y + "px", width: (block.right - block.left) * zoom + "px", height: (block.bottom - block.top) * zoom + "px",
+      });
+    });
+  };
   let marks = { selection: null, areas: [], hover: null, review: false };
   // Painted over the text's own pixels, edged: a box around it would take in the texts beside it
   const markBox = document.createElement("canvas");
@@ -9258,6 +9464,13 @@
   // by hand; in the review, whatever is drawn is split into areas too
   const placeReviewMarks = (page) => {
     const doc = page ? page.doc : app.doc;
+    const step = textStep();
+    placeBlocks(step && !doc.state.quickMask && !gesture && !polygon && !transformOf() && !cropOf() && !warpedLayer() ? step : null);
+    if (step) {
+      reviewMarks.hidden = true;
+      marks.selection = null;
+      return;
+    }
     const shown = page ? page.state === "review" : textSelection() && !transformOf() && !cropOf() && !warpedLayer();
     const selection = shown && !doc.state.quickMask && !gesture && !polygon ? doc.state.selection : null;
     if (!selection) {
@@ -22720,7 +22933,7 @@
       { label: "Inverse", keys: "Shift+Cmd+I", enabled: hasSelection, action: () => ops.invert() },
       null,
       { label: "Colour Range…", id: "Color Range…", enabled: hasDoc, action: () => openColorRange() },
-      ...(TextMask ? [{ label: "Text", id: "Select: Text", enabled: () => hasDoc() && !textFind.running && TextMask.available(), action: () => selectText() }] : []),
+      ...(TextMask ? [{ label: "Text", id: "Select: Text", enabled: () => hasDoc() && !textFind.running && TextMask.available(), action: () => selectText() }, { label: "Detection engine", submenu: engineItems }] : []),
       null,
       { label: "Expand…", enabled: hasSelection, action: () => askRadius(T("Expand selection"), (r) => ops.grow(r)) },
       { label: "Contract…", enabled: hasSelection, action: () => askRadius(T("Contract selection"), (r) => ops.grow(-r)) },
@@ -23832,6 +24045,7 @@
       row.type = "button";
       row.className = "menu__item";
       row.setAttribute("role", "menuitem");
+      if (item.tooltip) row.title = item.tooltip;
       const label = document.createElement("span");
       label.textContent = item.check ? `${item.check() ? "✓ " : "   "}${menuLabel(item)}` : menuLabel(item);
       // A colour label's swatch, before its name
@@ -24215,6 +24429,26 @@
         if (on) file.action();
       }
       return;
+    }
+    if (!fromPanel && !command && !event.shiftKey && !event.defaultPrevented && (textStep() || textFind.controller) && !typerShortcutFor(event)) {
+      const digit = /^(Digit|Numpad)[1-4]$/.test(event.code) ? Number(event.code.slice(-1)) - 1 : -1;
+      const chosen = contextMenu?.textBlock;
+      if (chosen && !event.altKey && (digit >= 0 || event.key === "Delete" || event.key === "Backspace")) {
+        event.preventDefault();
+        closeContextMenu();
+        editBlock(chosen.step, chosen.block, digit);
+        return;
+      }
+      if (!inMenu && event.altKey && digit >= 0 && textStep() && !pageBusy()) {
+        event.preventDefault();
+        if (!event.repeat) toggleType(digit);
+        return;
+      }
+      if (!inMenu && event.key === "Escape" && textFind.controller && !pageBusy()) {
+        event.preventDefault();
+        textFind.controller.abort();
+        return;
+      }
     }
     const key = event.key.toLowerCase();
     // TypeR's cleaning layers shortcut: Windows browsers would open their history
@@ -24958,6 +25192,7 @@
     if ((app.tool === "move" || app.tool === "text") && optionsSignature() !== optionsShown) renderOptions();
   };
   PS.on((type, detail) => {
+    if (type === "history") syncTextStep();
     if (type === "saved" || type === "history" || type === "document") watchSpreads(type, detail);
     if (type === "saved" || type === "document") watchSplits(type, detail);
     // Part of a page during a drag or a stroke: nothing else can have changed, so nothing

@@ -1,5 +1,5 @@
 // Detect Text and Remove Text: the page, without its texts, goes to a text detection model
-// (Temizle, by Safi Çizgi), which answers with where the letters are. That becomes a selection;
+// (TypeR or SafInk on this device, or SafInk via Temizle), which answers with where the letters are. That becomes a selection;
 // Remove Text then splits it into its areas, paints those on a plain background (one colour or a
 // smooth shading) back itself and has Generative Fill redraw only those over the art (app.js does
 // the asking and the showing).
@@ -17,7 +17,10 @@
   // The service takes up to 15 MB a page
   const MAX_BYTES = 14.5e6;
   const DEFAULT_CONFIDENCE = 0.2;
+  const TYPER_CONFIDENCE = 0.35;
 
+  const engines = ["typer", "safink", "online"];
+  const session = {};
   const load = () => {
     let saved = {};
     try {
@@ -25,9 +28,12 @@
     } catch (error) {
       saved = {};
     }
+    saved = { ...saved, ...session };
+    const engine = engines.includes(saved.engine) ? saved.engine : saved.local === true ? "safink" : "typer";
+    const types = [true, true, true, false].map((fallback, i) => typeof saved.types?.[i] === "boolean" ? saved.types[i] : fallback);
     const url = typeof saved.url === "string" && /^https?:\/\//.test(saved.url.trim()) ? saved.url.trim().replace(/\/+$/, "") : "";
     const confidence = Number.isFinite(saved.confidence) ? Math.min(0.95, Math.max(0.05, saved.confidence)) : DEFAULT_CONFIDENCE;
-    return { on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, confidence };
+    return { engine, types, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, confidence: engine === "typer" ? TYPER_CONFIDENCE : confidence };
   };
   const enabled = () => load().on;
 
@@ -132,10 +138,73 @@
 
   // Where the letters are on `page` ({ data: RGBA, width, height }): one byte a pixel over the
   // page, 1 on a letter. Resolves with { mask, count, seconds }.
-  const detect = async (page, { signal, confidence } = {}) => {
+  // Serialize single-page and batch requests so cancelling one never stops another.
+  let worker = null, workerEngine;
+  let idleTimer;
+  let queue = Promise.resolve();
+  const release = () => {
+    if (worker) worker.terminate();
+    worker = null;
+  };
+  const detectLocal = (page, engine, confidence, signal, progress) => {
+    const job = queue.then(() => new Promise((resolve, reject) => {
+      if (signal) signal.throwIfAborted();
+      clearTimeout(idleTimer);
+      if (workerEngine !== engine) release();
+      workerEngine = engine;
+      if (!worker) worker = new Worker("textmask-worker.js", { name: engine });
+      const abort = () => fail(signal.reason);
+      const finish = () => {
+        if (signal) signal.removeEventListener("abort", abort);
+        worker.onmessage = worker.onerror = null;
+      };
+      const fail = (error) => {
+        finish();
+        release();
+        reject(error);
+      };
+      if (signal) signal.addEventListener("abort", abort, { once: true });
+      worker.onerror = (event) => fail(new TextMaskError("local", event.message));
+      worker.onmessage = ({ data }) => {
+        if (data.progress) {
+          if (progress) progress(data.progress);
+          return;
+        }
+        if (data.error) return fail(new TextMaskError(data.kind || "local", data.error));
+        finish();
+        idleTimer = setTimeout(release, 60000);
+        resolve(data);
+      };
+      // The editor keeps its own pixels for selection refinement.
+      try {
+        const data = new Uint8ClampedArray(page.data);
+        worker.postMessage({ data, width: page.width, height: page.height, confidence }, [data.buffer]);
+      } catch (error) {
+        fail(error);
+      }
+    }));
+    queue = job.catch(() => {});
+    return job;
+  };
+
+  const detect = async (page, { signal, confidence, engine = load().engine, progress, grow = 0 } = {}) => {
     const config = load();
+    const wanted = engine === "typer" ? TYPER_CONFIDENCE : Number.isFinite(confidence) ? confidence : config.confidence;
+    const result = engine === "online" ? await detectRemote(page, config, wanted, signal) : await detectLocal(page, engine, wanted, signal, progress);
+    if (result.blocks) {
+      result.blocks = prepareBlocks(page, result.blocks, grow);
+      return result;
+    }
+    try {
+      ellipses(result.mask, page.data, page.width, page.height);
+    } catch (error) {
+      console.warn("TypeR web: the dots of the page could not be looked for", error);
+    }
+    return result;
+  };
+
+  const detectRemote = async (page, config, wanted, signal) => {
     const blob = await encode(page);
-    const wanted = Number.isFinite(confidence) ? confidence : config.confidence;
     // A relay adds its own key; the service itself takes this install's token
     const send = async (renew) => {
       const form = new FormData();
@@ -178,11 +247,6 @@
     const data = ctx.getImageData(0, 0, page.width, page.height).data;
     const mask = new Uint8Array(page.width * page.height);
     for (let i = 0; i < mask.length; i++) mask[i] = data[i * 4] >= 128 ? 1 : 0;
-    try {
-      ellipses(mask, page.data, page.width, page.height);
-    } catch (error) {
-      console.warn("TypeR web: the dots of the page could not be looked for", error);
-    }
     const count = response.headers.get("x-detections");
     const seconds = response.headers.get("x-seg-seconds");
     return { mask, count: count === null ? null : Number(count), seconds: seconds === null ? null : Number(seconds) };
@@ -345,6 +409,94 @@
       }
     }
     return out;
+  };
+
+  // Keep fine punctuation on plain bubble backgrounds.
+  const letterMask = ({ data, width }, { left, top, right, bottom, type, mask: model }) => {
+    const w = right - left, h = bottom - top;
+    let ink = 0;
+    if (model?.length === w * h) {
+      for (const pixel of model) ink += pixel;
+    }
+    const usable = ink >= w * h * 0.005 && ink < w * h * 0.95;
+    if (usable && type !== 0) return model;
+    const bins = new Uint32Array(4096);
+    let peak = 0, background = 0, samples = 0;
+    const at = (x, y) => 4 * ((top + y) * width + left + x);
+    const sample = (p) => {
+      const key = (data[p] >> 4) * 256 + (data[p + 1] >> 4) * 16 + (data[p + 2] >> 4);
+      samples++;
+      if (++bins[key] > peak) {
+        peak = bins[key];
+        background = p;
+      }
+    };
+    for (let x = 0; x < w; x++) { sample(at(x, 0)); sample(at(x, h - 1)); }
+    for (let y = 0; y < h; y++) { sample(at(0, y)); sample(at(w - 1, y)); }
+    const distance = (a, b) => Math.max(Math.abs(data[a] - data[b]), Math.abs(data[a + 1] - data[b + 1]), Math.abs(data[a + 2] - data[b + 2]));
+    const plain = peak > samples * 0.56;
+    if (usable && !plain) return model;
+    const mask = new Uint8Array(w * h);
+    const r = Math.max(2, Math.min(7, Math.round(Math.min(w, h) / 24)));
+    let count = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = at(x, y);
+        const ink = plain ? distance(p, background) > 32 : Math.max(
+          distance(p, at(Math.max(0, x - r), y)), distance(p, at(Math.min(w - 1, x + r), y)),
+          distance(p, at(x, Math.max(0, y - r))), distance(p, at(x, Math.min(h - 1, y + r)))
+        ) > 72;
+        if (ink) { mask[y * w + x] = 1; count++; }
+      }
+    }
+    if (count < mask.length * (plain ? 0.012 : 0.065)) return mask.fill(1);
+    // Much more than the letters: art caught in the box. The model misses some dots of a lone ellipsis.
+    if (plain) return usable && ink > w * h * 0.1 && count > 1.5 * ink ? model : mask;
+    // Fill short runs enclosed by edges in two directions, without spanning
+    // long spaces between lines or the empty corners of diagonal lettering.
+    const enclosed = new Uint8Array(mask.length);
+    const bridge = (start, step, n) => {
+      let last = -1;
+      for (let i = 0; i < n; i++) {
+        if (!mask[start + i * step]) continue;
+        if (last >= 0 && i - last <= 5 * r) {
+          for (let j = last + 1; j < i; j++) enclosed[start + j * step]++;
+        }
+        last = i;
+      }
+    };
+    for (let y = 0; y < h; y++) bridge(y * w, 1, w);
+    for (let x = 0; x < w; x++) bridge(x, w, h);
+    for (let i = 0; i < mask.length; i++) if (enclosed[i] === 2) mask[i] = 1;
+    return mask;
+  };
+
+  // Keep the grown masks cropped, including their fringe beyond the box.
+  const prepareBlocks = (page, blocks, grow) => blocks.map((box) => {
+    const x = Math.max(0, box.left - grow), y = Math.max(0, box.top - grow);
+    const w = Math.min(page.width, box.right + grow) - x, h = Math.min(page.height, box.bottom + grow) - y;
+    const letters = letterMask(page, box);
+    if (!grow) return { ...box, x, y, w, h, mask: letters };
+    const mask = new Uint8Array(w * h);
+    const stride = box.right - box.left;
+    for (let j = 0; j < box.bottom - box.top; j++) {
+      mask.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
+    }
+    return { ...box, x, y, w, h, mask: dilate(mask, w, h, grow) };
+  });
+  const correctBlock = (blocks, block, type) => type < 0
+    ? blocks.filter((b) => b !== block)
+    : blocks.map((b) => b === block ? { ...b, type } : b);
+  const combineBlocks = ({ width, height }, blocks, types) => {
+    const full = new Uint8Array(width * height);
+    for (const { type, x, y, w, h, mask } of blocks) {
+      if (!types[type]) continue;
+      for (let j = 0; j < h; j++) {
+        const row = (y + j) * width + x;
+        for (let i = 0; i < w; i++) full[row + i] |= mask[j * w + i];
+      }
+    }
+    return full;
   };
 
   // The areas of `mask`: the parts no further than `link` pixels apart go together (the letters
@@ -1242,6 +1394,7 @@
     }
   };
   const checkHealth = () => {
+    if (load().engine !== "online") return;
     if (healthAsking) return healthAsking;
     clearTimeout(healthTimer);
     healthAsking = (async () => {
@@ -1273,7 +1426,24 @@
     });
   };
   // False only once the service has missed several times in a row
-  const available = () => health !== "down";
+  const available = () => load().engine !== "online" || health !== "down";
+  const save = (change) => {
+    Object.assign(session, change);
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(STORE)) || {};
+      delete saved.local;
+      window.localStorage.setItem(STORE, JSON.stringify({ ...saved, engine: load().engine, ...session }));
+    } catch (error) {
+      // Keep the choice for this session when storage is disabled.
+    }
+  };
+  const setEngine = (engine) => {
+    if (!engines.includes(engine)) return;
+    save({ engine });
+    clearTimeout(healthTimer);
+    if (engine === "online" && watching) checkHealth();
+  };
+  const setTypes = (types) => save({ types: types.slice() });
 
-  window.TypeRTextMask = { API, load, enabled, available, watch, detect, ellipses, dilate, split, textAreas, plainOf, areasOf, TextMaskError };
+  window.TypeRTextMask = { API, load, setEngine, setTypes, correctBlock, combineBlocks, enabled, available, watch, detect, ellipses, dilate, split, textAreas, plainOf, areasOf, TextMaskError };
 })();

@@ -553,6 +553,22 @@ input[type="range"]:disabled::-moz-range-thumb { background: var(--muted); }
 .reviewbar .btn--small:disabled { opacity: 0.5; }
 .review-marks { position: absolute; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
 .review-marks[hidden] { display: none; }
+.text-types { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.text-types label, .modal__body .text-types label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; min-height: 24px; }
+.text-types input { margin: 0; }
+.text-types [data-kind="0"], .text-block[data-kind="0"] { --kind: #1762c0; }
+.text-types [data-kind="1"], .text-block[data-kind="1"] { --kind: #09744e; }
+.text-types [data-kind="2"], .text-block[data-kind="2"] { --kind: #ba2547; }
+.text-types [data-kind="3"], .text-block[data-kind="3"] { --kind: #7542a5; }
+.text-types b, .text-block::before { display: grid; place-items: center; background: var(--kind); color: white; font: bold 11px/1 sans-serif; width: 16px; height: 16px; border-radius: 3px; }
+.text-block { position: absolute; pointer-events: auto; padding: 0; background: transparent; cursor: pointer; border: 2px solid var(--kind); outline: 1px solid #fff9; font-size: 0; }
+.text-block::before { content: attr(data-letter); position: absolute; top: -2px; left: -16px; }
+.text-block[aria-pressed="false"] { border-style: dashed; }
+.text-block:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--kind) 18%, transparent); }
+.ctxbar:has(.text-engine-note), .ctxbar:has(.text-types), .reviewbar:has(.text-types) { flex-wrap: wrap; max-width: calc(100% - 24px); width: max-content; }
+.text-engine-note { flex-basis: 100%; color: var(--muted); white-space: normal; }
+.ctxbar .text-types { flex-basis: 100%; justify-content: center; border-bottom: 1px solid var(--line); padding-bottom: 3px; }
+@media (pointer: coarse) { .text-types label, .modal__body .text-types label { min-height: 36px; } }
 .review-marks__box { position: absolute; pointer-events: none; image-rendering: pixelated; }
 .review-marks__box[hidden] { display: none; }
 .modal--tbatch { width: min(480px, calc(100vw - 32px)); }
