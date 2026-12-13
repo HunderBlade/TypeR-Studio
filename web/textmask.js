@@ -753,6 +753,55 @@
   // keeps at least this many pixels from the letters
   const CLEAR = 3;
 
+  // Pale screentone can be mostly paper, especially next to a white text outline.
+  // Look across the entire band for small ink islands repeating at the same offset.
+  // Connected strokes (balloon borders, rules) and random scan dust don't count.
+  const hasTone = (at, count, use, line, bw, band, marks, queue) => {
+    marks.fill(0);
+    for (let s = 0; s < count; s++) if (!use[s] && !line[s]) marks[at[s]] = 1;
+    let dots = 0, pixels = 0;
+    const maxSize = Math.max(9, Math.round(band * band / 4));
+    for (let s = 0; s < count; s++) {
+      const start = at[s];
+      if (marks[start] !== 1) continue;
+      let size = 1;
+      queue[0] = start;
+      marks[start] = 0;
+      for (let head = 0; head < size; head++) {
+        const i = queue[head], x = i % bw;
+        for (let row = i - bw; row <= i + bw; row += bw) {
+          if (row < 0 || row >= marks.length) continue;
+          for (let n = row - (x > 0 ? 1 : 0); n <= row + (x + 1 < bw ? 1 : 0); n++) {
+            if (marks[n] !== 1) continue;
+            marks[n] = 0;
+            queue[size++] = n;
+          }
+        }
+      }
+      if (size > maxSize) continue;
+      dots++;
+      pixels += size;
+      for (let k = 0; k < size; k++) marks[queue[k]] = dots + 1;
+    }
+    if (dots < 8 || pixels < count * 0.015) return false;
+    let length = 0;
+    for (let s = 0; s < count; s++) if (marks[at[s]] > 1) queue[length++] = at[s];
+    // Count pairs along rows and columns. A rotated dot grid also repeats along
+    // these axes at common manga screen angles. Require more than chance overlap.
+    const needed = Math.max(6, Math.ceil(pixels * Math.max(0.18, pixels / count + 0.09)));
+    for (let step = 3; step <= Math.min(16, band + 2); step++) {
+      let across = 0, down = 0;
+      for (let k = 0; k < length; k++) {
+        const i = queue[k];
+        const right = marks[i + step], below = marks[i + step * bw];
+        if (i % bw + step < bw && right > 1 && right !== marks[i]) across++;
+        if (below > 1 && below !== marks[i]) down++;
+      }
+      if (across >= needed || down >= needed) return true;
+    }
+    return false;
+  };
+
   // The rules in a window of `bw` by `bh` pixels (see plainOf): what isn't the background (`off`)
   // in runs at least `long` pixels along a row or a column, no more than `thick` pixels across
   // (a black label, a filled box, isn't a rule), in pieces that go on well outside the area, `far`
@@ -1122,6 +1171,9 @@
     if (!bg) return no;
     // Which samples it explains, in `use`
     judge(bg);
+    // Reuse the sample map and the free end of the flood queue. Its first
+    // inArea entries are still needed to find the inside edge below.
+    if (hasTone(at, count, use, line, bw, band, sampleAt, queue.subarray(inArea))) return no;
     // What comes up to the area without being the background (`use` tells, for the chosen one):
     // followed into the area through the pixels that aren't the background either, no deeper
     // than its edge (but see below). The area's pixels, each with how deep in it it is.
@@ -1281,7 +1333,7 @@
   // painted, and only the rest, as one area, is left to the model. The parts are taken closer
   // and closer: first those a third of `link` apart, then, of those still not on a plain
   // background, those that don't touch (letters a few pixels from a word beside them).
-  const areasOf = (full, rgba, w, h, link, grow = 4) => {
+  const areasOf = (full, rgba, w, h, link, grow = 4, least = 12) => {
     const band = Math.max(6, grow + 3);
     const judge = (area) => {
       const whole = area.data;
@@ -1291,7 +1343,7 @@
     };
     const links = [...new Set([Math.max(1, Math.round(link / 3)), 1])];
     const areas = [];
-    split(full, w, h, link).forEach((area) => {
+    split(full, w, h, link, least).forEach((area) => {
       judge(area);
       if (area.plain) {
         areas.push(area);
