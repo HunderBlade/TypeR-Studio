@@ -7922,7 +7922,7 @@
       return;
     }
     const doc = app.doc;
-    if (!doc || doc.state.quickMask) return;
+    if (!doc || doc.state.quickMask || !(await engineChosen(T("Detect Text"))) || app.doc !== doc) return;
     const page = ops.reshapePage();
     const { confidence, engine, types } = TextMask.load();
     typeMode = TextMask.typed(engine);
@@ -8102,12 +8102,13 @@
     });
     return modelPick;
   };
-  // The ▾ beside a button of the bar, its menu below it; a second click closes it
-  const moreButton = (title, entries) => {
+  // The ▾ (or another icon) beside a button of the bar, its menu below it; a second click closes it
+  const moreButton = (title, entries, icon = "chevronDown") => {
     const more = document.createElement("button");
     more.type = "button";
     more.className = "ctxbar__model ctxbar__more";
-    more.innerHTML = ICON.chevronDown;
+    more.innerHTML = ICON[icon];
+    more.classList.toggle("ctxbar__settings", icon === "settings");
     more.title = title;
     more.setAttribute("aria-label", title);
     more.setAttribute("aria-haspopup", "menu");
@@ -8121,6 +8122,8 @@
       }
       const box = more.getBoundingClientRect();
       openContextMenu(box.left, box.bottom + 4, entries());
+      // No room below: above the button, never over it
+      if (contextMenu && contextMenu.offsetTop < box.bottom) contextMenu.style.top = `${Math.max(8, box.top - contextMenu.offsetHeight - 4)}px`;
       if (event.detail === 0 && contextMenu) {
         const row = contextMenu.querySelector(".menu__item");
         if (row) row.focus();
@@ -8152,6 +8155,38 @@
     engineItem("safink", "SafInk", "On this device · 117 MB", "CC BY-NC 4.0"),
     engineItem("online", "Temizle", "Online · Free", "SafInk"),
   ];
+  // Before the first detection, Moji on this device or online: asked once, the settings button
+  // changes it later. An action being played takes the engine as it is.
+  const engineChosen = async (ok) => {
+    if (TextMask.load().chosen || window.TypeRActions?.playing) return true;
+    const body = document.createElement("div");
+    body.className = "engine-choice";
+    const card = (engine, title, text) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "engine";
+      input.value = engine;
+      input.checked = TextMask.load().engine === engine;
+      const name = document.createElement("strong");
+      name.textContent = title;
+      const about = document.createElement("small");
+      about.textContent = text;
+      label.append(input, name, about);
+      return label;
+    };
+    const later = document.createElement("p");
+    later.textContent = T("You can change this at any time with the settings button next to Detect Text.");
+    body.append(
+      card("typer", T("On this device · Recommended · 68 MB"), T("The model is downloaded once, then works without internet. Your pages never leave this device.")),
+      card("typer-online", T("Online · Free"), `${T("Nothing to download, and faster on a slow computer.")} ${T("Pages are sent to TypeR's server, which doesn't keep them.")}`),
+      later,
+    );
+    const answer = await dialog({ title: T("Where should Moji detect the text?"), body, ok });
+    if (!answer) return false;
+    chooseDetection(body.querySelector("input:checked")?.value || "typer");
+    return true;
+  };
   const detectionTitle = () => engineItems.find((item) => item.check()).title();
   const detectionHint = () => TextMask.typed(TextMask.load().engine) ? "" : T("Sorting by type needs Moji.");
   const detectionOptions = () => [
@@ -8202,9 +8237,9 @@
       const hide = iconButton("close", T("Hide the contextual task bar"), false, () => setTaskBar(false));
       hide.classList.add("ctxbar__hide");
       taskBar.append(taskBarGrip(), find);
-      // Detect Text's ▾: Remove Text on several pages, the open ones, those picked in the tabs, or
+      // Detect Text's settings: its engine, and Remove Text on several pages, the open ones, those picked in the tabs, or
       // more added from its window, with or without a look at each first
-      const more = moreButton(`${T("Detect Text options")} · ${fill(T("{key} or Shift + click the tabs to pick the pages"), { key: IS_MAC ? "Cmd" : "Ctrl" })}`, detectionOptions);
+      const more = moreButton(`${T("Detect Text options")} · ${fill(T("{key} or Shift + click the tabs to pick the pages"), { key: IS_MAC ? "Cmd" : "Ctrl" })}`, detectionOptions, "settings");
       more.disabled = textFind.running;
       taskBar.append(more, line, hide);
     }
@@ -8558,7 +8593,7 @@
     }
     find.addEventListener("click", detectOrCancel);
     const buttons = document.createDocumentFragment();
-    buttons.append(find, moreButton(T("Detect Text options"), detectionOptions));
+    buttons.append(find, moreButton(T("Detect Text options"), detectionOptions, "settings"));
     return buttons;
   };
   // The text detection gone or back: the bars follow
@@ -8785,6 +8820,7 @@
       toast(T("Detect Text isn't available for the moment. Try again later."));
       return;
     }
+    if (!(await engineChosen(T("Continue"))) || textBatch) return;
     const choice = await askTextBatch(preset.length ? preset : null);
     if (!choice || textBatch) return;
     const detection = TextMask.load();

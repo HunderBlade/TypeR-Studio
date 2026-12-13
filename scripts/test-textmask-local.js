@@ -201,6 +201,27 @@ async function checkEditor() {
       await page.locator("#ctxbar .ctxbar__gen").filter({ hasText: "Detect Text" }).click();
       await page.waitForSelector(".text-block");
     };
+    // The first time, whoever updates is asked where Moji works; never again after the answer
+    const button = page.locator("#ctxbar .ctxbar__gen").filter({ hasText: "Detect Text" });
+    const choice = page.locator(".engine-choice");
+    await button.click();
+    await choice.waitFor();
+    await page.keyboard.press("Escape");
+    await choice.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => TypeRTextMask.load().chosen), false, "closed: asked again");
+    assert.equal(await page.locator(".text-block").count(), 0, "closed: no detection");
+    await page.route("https://detect.hayasaku.fr/**", (route) => route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" }, body: "{}" }));
+    await button.click();
+    await choice.locator("label").nth(1).click();
+    await page.locator(".modal .btn--main").click();
+    await page.waitForSelector(".text-block");
+    assert.deepEqual(await page.evaluate(() => { const { engine, chosen } = TypeRTextMask.load(); return [engine, chosen]; }), ["typer-online", true]);
+    await page.evaluate(() => TypeRPhotoshop.ops.deselect());
+    // The settings button changes it, without starting anything
+    await page.locator("#ctxbar .ctxbar__settings").click();
+    await page.locator(".menu__list--context .menu__item").first().click();
+    assert.equal(await page.evaluate(() => TypeRTextMask.load().engine), "typer");
+    assert.equal(await page.locator(".text-block").count(), 0);
     const pixels = () => page.evaluate(() => {
       const { ops, app } = TypeRPhotoshop;
       const full = ops.selectionFullMask(app.doc.state.selection);

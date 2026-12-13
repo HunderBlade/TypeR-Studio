@@ -5,7 +5,8 @@
 // the asking and the showing).
 //
 // No key: each install gets its own anonymous token from the service (/v1/device), so each
-// person has their own limit. On for everyone: `typer.web.textmask` in localStorage can hold
+// person has their own limit. The engine is asked once, before the first detection (`chosen`).
+// On for everyone: `typer.web.textmask` in localStorage can hold
 // { on: false } to hide it on a device, and { confidence } (0.05 to 0.95, lower catches more). For
 // tests, { url } sends the pages through a relay instead (scripts/text-mask-proxy.js), and
 // { typerUrl } asks another TypeR server (detect-server/).
@@ -38,7 +39,7 @@
     const types = [true, true, true, false].map((fallback, i) => typeof saved.types?.[i] === "boolean" ? saved.types[i] : fallback);
     const url = typeof saved.url === "string" && /^https?:\/\//.test(saved.url.trim()) ? saved.url.trim().replace(/\/+$/, "") : "";
     const confidence = Number.isFinite(saved.confidence) ? Math.min(0.95, Math.max(0.05, saved.confidence)) : DEFAULT_CONFIDENCE;
-    return { engine, types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
+    return { engine, chosen: saved.chosen === true, types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
   };
   const enabled = () => load().on;
 
@@ -1475,7 +1476,7 @@
   };
   const setEngine = (engine) => {
     if (!engines.includes(engine)) return;
-    save({ engine });
+    save({ engine, chosen: true });
     onlineAgain = 0;
     clearTimeout(healthTimer);
     if (engine === "online" && watching) checkHealth();

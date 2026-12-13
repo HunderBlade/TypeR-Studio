@@ -69,11 +69,13 @@ const toEnglish = (page) => page.evaluate((english) => {
 }, ENGLISH);
 // The last frames without the bars at the bottom of the page
 const tidy = (page) => page.evaluate(() => document.querySelectorAll('.gentray, .ctxbar, #toast').forEach((e) => { e.style.display = 'none'; }));
-const LAMA = { 'typer.web.generative': JSON.stringify({ service: 'local', models: { local: 'lama-manga' } }) };
+// Detect Text's engine already chosen: its first question isn't what the demos are about
+const CHOSEN = { 'typer.web.textmask': JSON.stringify({ chosen: true }) };
+const LAMA = { ...CHOSEN, 'typer.web.generative': JSON.stringify({ service: 'local', models: { local: 'lama-manga' } }) };
 // Generative Fill's demo: Nano Banana 2.1 on fal.ai, with the key given in FAL_KEY (never kept)
 const NANO_BANANA = () => {
   if (!process.env.FAL_KEY) throw new Error('generative-fill needs a fal.ai key in FAL_KEY');
-  return { 'typer.web.generative': JSON.stringify({ service: 'fal', keys: { fal: process.env.FAL_KEY }, models: { fal: 'google/nano-banana-2.1/edit' } }) };
+  return { ...CHOSEN, 'typer.web.generative': JSON.stringify({ service: 'fal', keys: { fal: process.env.FAL_KEY }, models: { fal: 'google/nano-banana-2.1/edit' } }) };
 };
 const STORAGE = { 'generative-fill': NANO_BANANA, 'text-detection': NANO_BANANA };
 
