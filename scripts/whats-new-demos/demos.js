@@ -54,6 +54,11 @@ const ENGLISH = {
   'Ah...': 'Ah...',
   'Euh...': 'Um...',
   'Ils sont géants...!!': 'They’re huge...!!',
+  'Mais c’est...': 'But that’s...',
+  'La lanterne de cristal !': 'The crystal lantern!',
+  'Veuillez excuser mon arrivée impromptue !': 'Please excuse my sudden visit!',
+  'Ce que\rvous portez\rautour du cou, c’est la lanterne de cristal... N’est-ce\rpas ?': 'What you\rwear around\ryour neck\ris the\rcrystal\rlantern...\risn’t it?',
+  'Accepteriez-\rvous de me la vendre en échange de cette herbe\rà chat ?': 'Would you\rsell it to me\rin exchange\rfor this\rcatnip?',
 };
 const toEnglish = (page) => page.evaluate((english) => {
   const PS = window.TypeRPhotoshop;
@@ -119,6 +124,34 @@ const DEMOS = {
     await sleep(500);
     // The tray folded: the clean page, whole
     await tidy(page); await sleep(200);
+    await r.hide(); await r.shot(); r.hold(2.2);
+    r.encode(OUT);
+  },
+  // Every text found and sorted, the SFX left out, then the rest erased
+  async moji(page) {
+    const at = async (x, y) => docToScreen(page, x, y);
+    await setup(page, `${PAGES}/04.psd`, [0, 0, 1114, 700], 'lasso');
+    const r = new Rec(page, 'moji', { clip: CLIP, x: 520, y: 330 });
+    await r.cursor(); await r.shot(); r.hold(0.5);
+    await r.moveTo(...(await center(page, 'text=Detect Text')));
+    await r.click();
+    // The first time downloads the model: not what the demo is about
+    await page.waitForSelector('.text-block', { timeout: 180000 });
+    await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+    await sleep(500); await r.shot(); r.hold(2);
+    const sfx = '.ctxbar .text-types label:nth-of-type(3)';
+    await r.moveTo(...(await center(page, sfx)));
+    await r.click(); r.hold(1.2);
+    await r.moveTo(...(await center(page, '.ctxbar__gen')));
+    await r.click();
+    const done = () => page.evaluate(() => {
+      const names = window.TypeRPhotoshop.app.doc.state.layers.map((l) => l.name).join('|');
+      const tray = document.querySelector('.gentray');
+      return /TypeR Clean|Text removed/.test(names) && !(tray && /Generating|Waiting|Downloading/.test(tray.innerText));
+    });
+    await r.moveTo(...(await at(1090, 690)), 20);
+    await r.film(done, { every: 200, keep: 2, max: 90000 });
+    await sleep(500); await tidy(page); await sleep(200);
     await r.hide(); await r.shot(); r.hold(2.2);
     r.encode(OUT);
   },
