@@ -7,8 +7,10 @@ const vm = require("node:vm");
 const source = (name) => fs.readFileSync(path.join(__dirname, "../web", name + ".js"), "utf8");
 
 const worker = vm.createContext({ self: {}, importScripts() {} });
-vm.runInContext(source("textmask-worker") + "\nthis.api = { paint, tiles, mergeBlocks };", worker);
-const { paint, tiles, mergeBlocks } = worker.api;
+vm.runInContext(source("textmask-worker") + "\nthis.api = { paint, blocksOf, tiles, mergeBlocks };", worker);
+const { blocksOf, tiles, mergeBlocks } = worker.api;
+// The model's output, as the worker draws it
+const paint = (mask, width, tile, boxes, proto, confidence, blocks) => worker.api.paint(mask, width, tile, blocksOf(boxes, proto, confidence, blocks ? 4 : 1, tile.inputW, tile.inputH), blocks);
 const strips = [...tiles(800, 9000)];
 assert.equal(strips[0].y, 0);
 assert.equal(strips.at(-1).y + strips.at(-1).height, 9000);
@@ -124,7 +126,47 @@ async function checkChoice() {
   assert.equal(window.TypeRTextMask.load().engine, "safink");
   assert.deepEqual([...window.TypeRTextMask.load().types], [true,true,true,true]);
 }
-checkChoice().then(() => console.log("Local text detection checks passed."));
+
+// TypeR's server: what it answers, then this device when it's full, without asking again at once
+async function checkOnline() {
+  let refuse = null, now = 1e9;
+  const asked = [], storage = {};
+  class Worker {
+    constructor(file, { name }) { this.name = name; }
+    postMessage({ api, install, confidence }) {
+      assert.equal(confidence, .35);
+      asked.push([this.name, api, install]);
+      const online = this.name === "typer-online";
+      this.onmessage({ data: online && refuse ? refuse : { blocks: [], device: online ? "online" : "wasm" } });
+    }
+    terminate() {}
+  }
+  const window = { crypto: globalThis.crypto, addEventListener() {}, localStorage: { getItem: (key) => storage[key] ?? null, setItem(key, value) { storage[key] = value; } } };
+  vm.runInNewContext(source("textmask"), { window, Worker, document: {}, clearTimeout, setTimeout, console: { warn() {} }, Date: { now: () => now } });
+  const api = window.TypeRTextMask;
+  const page = { data: new Uint8ClampedArray(4), width: 1, height: 1 };
+  api.setEngine("typer-online");
+  assert.ok(api.typed(api.load().engine));
+  assert.equal((await api.detect(page)).device, "online");
+  assert.match(asked[0][1], /^https:/);
+  assert.match(asked[0][2], /^[0-9a-f-]{36}$/);
+  refuse = { error: "Too many pages for now.", kind: "quota", retry: 600 };
+  let found = await api.detect(page);
+  assert.deepEqual([found.device, found.fellBack], ["wasm", true]);
+  now += 599e3;
+  found = await api.detect(page);
+  assert.equal(found.fellBack, false, "said once");
+  assert.deepEqual(asked.map(([name]) => name), ["typer-online", "typer-online", "typer", "typer"]);
+  assert.equal(asked[2][2], undefined, "nothing about the install without the server");
+  now += 2e3;
+  refuse = null;
+  assert.equal((await api.detect(page)).device, "online");
+  assert.equal(asked.at(-1)[2], asked[0][2], "the same install");
+  // Suggested once, and only where the model ran without a graphics card
+  assert.ok(!api.suggestsOnline({ device: "webgpu" }, "typer") && !api.suggestsOnline({ device: "wasm" }, "typer-online"));
+  assert.ok(api.suggestsOnline({ device: "wasm" }, "typer") && !api.suggestsOnline({ device: "wasm" }, "typer"));
+}
+Promise.all([checkChoice(), checkOnline()]).then(() => console.log("Local text detection checks passed."));
 
 // Optional integration check with the same headless Chrome as the demos.
 // node scripts/test-textmask-local.js --ui
@@ -166,8 +208,13 @@ async function checkEditor() {
     });
     await detect();
     assert.deepEqual(await pixels(), [0,1,1,0]);
+    // The bar stays under the pointer when a type is ticked
+    const place = () => page.evaluate(() => { const b = document.getElementById("ctxbar"); return [b.style.left, b.style.top]; });
+    const before = await place();
     await page.locator("#ctxbar .text-types input").nth(2).click();
     assert.deepEqual(await pixels(), [0,1,0,0]);
+    await page.waitForTimeout(100);
+    assert.deepEqual(await place(), before);
     await page.locator('.text-block[data-kind="2"]').click();
     await page.keyboard.press("2");
     assert.deepEqual(await pixels(), [0,1,1,0]);

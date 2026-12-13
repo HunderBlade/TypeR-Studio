@@ -12,7 +12,9 @@ const TYPER = {
   sha256: "70f233466cdcd874cf69138311d34cdea3592932d99944c023f70f1cec65896c",
   size: 41032133,
 };
-const MODEL = self.name === "typer" ? TYPER : SAFINK;
+// "typer-online": the same model on TypeR's server (detect-server/), everything else here
+const ONLINE = self.name === "typer-online";
+const MODEL = ONLINE || self.name === "typer" ? TYPER : SAFINK;
 importScripts("onnx-worker.js");
 
 const SIZE = 1280;
@@ -63,42 +65,52 @@ const mergeBlocks = (blocks) => {
   return kept.map(({ tile, clipped, ...box }) => box);
 };
 
-// Reconstruct only the part under each box, then interpolate logits at page
-// pixel centres before thresholding. A positive logit means a probability > 0.5.
-const paint = (mask, pageWidth, tile, boxes, proto, confidence, blocks) => {
+// Each block kept, with the part of its mask under it: `cells`, the logits of the prototype planes
+// from (x, y), w by h. Their margin leaves room for rounding the box to the page's pixels.
+const MARGIN = 3;
+const blocksOf = (boxes, proto, confidence, classes, inputW, inputH) => {
   const [, channels, ph, pw] = proto.dims;
-  const classes = blocks ? 4 : 1;
   if (boxes.dims[1] !== 4 + classes + channels) throw new Error("Unexpected segmentation output");
-  const kept = boxesOf(boxes, confidence, classes);
-  const logits = new Float32Array(ph * pw);
+  return boxesOf(boxes, confidence, classes).map((box) => {
+    const x = Math.max(0, Math.floor(box.left * pw / inputW) - MARGIN), y = Math.max(0, Math.floor(box.top * ph / inputH) - MARGIN);
+    const w = Math.min(pw, Math.floor(box.right * pw / inputW) + MARGIN + 2) - x, h = Math.min(ph, Math.floor(box.bottom * ph / inputH) + MARGIN + 2) - y;
+    const cells = new Float32Array(Math.max(0, w) * Math.max(0, h));
+    for (let c = 0; c < channels; c++) {
+      const weight = boxes.data[(4 + classes + c) * boxes.dims[2] + box.i];
+      for (let row = 0; row < h; row++) {
+        const from = (c * ph + y + row) * pw + x;
+        for (let k = 0; k < w; k++) cells[row * w + k] += weight * proto.data[from + k];
+      }
+    }
+    return { ...box, x, y, w, h, cells };
+  });
+};
+
+// Interpolate the logits at page pixel centres before thresholding. A positive one means a
+// probability > 0.5. `found`: blocksOf's, or the server's.
+const paint = (mask, pageWidth, tile, found, blocks) => {
   const { x, y, width, height, sx, sy, padX, padY, inputW, inputH } = tile;
-  const px = (u) => Math.max(0, Math.min(pw - 1, ((u + 0.5) * sx + padX) * pw / inputW - 0.5));
-  const py = (v) => Math.max(0, Math.min(ph - 1, ((v + 0.5) * sy + padY) * ph / inputH - 0.5));
-  for (const box of kept) {
+  const pw = inputW / 4, ph = inputH / 4;
+  for (const box of found) {
+    if (box.w <= 0 || box.h <= 0) continue;
+    const within = (value, count) => Math.max(0, Math.min(count - 1, value));
+    const px = (u) => within(((u + 0.5) * sx + padX) * pw / inputW - 0.5 - box.x, box.w);
+    const py = (v) => within(((v + 0.5) * sy + padY) * ph / inputH - 0.5 - box.y, box.h);
     const left = Math.max(0, Math.round((box.left - padX) / sx));
     const top = Math.max(0, Math.round((box.top - padY) / sy));
     const right = Math.min(width, Math.round((box.right - padX) / sx));
     const bottom = Math.min(height, Math.round((box.bottom - padY) / sy));
     if (left >= right || top >= bottom) continue;
-    const first = Math.floor(px(left)), last = Math.ceil(px(right - 1));
-    for (let row = Math.floor(py(top)); row <= Math.ceil(py(bottom - 1)); row++) {
-      const start = row * pw + first, end = row * pw + last;
-      logits.fill(0, start, end + 1);
-      for (let c = 0; c < channels; c++) {
-        const weight = boxes.data[(4 + classes + c) * boxes.dims[2] + box.i];
-        const offset = c * ph * pw;
-        for (let k = start; k <= end; k++) logits[k] += weight * proto.data[offset + k];
-      }
-    }
     const stride = blocks ? right - left : pageWidth;
     const target = blocks ? new Uint8Array(stride * (bottom - top)) : mask;
     const origin = blocks ? -top * stride - left : y * stride + x;
+    const { cells } = box;
     for (let v = top; v < bottom; v++) {
-      const fy = py(v), a = Math.floor(fy) * pw, b = Math.ceil(fy) * pw, dy = fy - Math.floor(fy);
+      const fy = py(v), a = Math.floor(fy) * box.w, b = Math.ceil(fy) * box.w, dy = fy - Math.floor(fy);
       for (let u = left; u < right; u++) {
         const fx = px(u), l = Math.floor(fx), r = Math.ceil(fx), dx = fx - l;
-        const upper = logits[a + l] * (1 - dx) + logits[a + r] * dx;
-        const lower = logits[b + l] * (1 - dx) + logits[b + r] * dx;
+        const upper = cells[a + l] * (1 - dx) + cells[a + r] * dx;
+        const lower = cells[b + l] * (1 - dx) + cells[b + r] * dx;
         if (upper * (1 - dy) + lower * dy > 0) target[origin + v * stride + u] = 1;
       }
     }
@@ -107,7 +119,36 @@ const paint = (mask, pageWidth, tile, boxes, proto, confidence, blocks) => {
       blocks.push({ left: x + left, top: y + top, right: x + right, bottom: y + bottom, type: box.type, score: box.score, clipped, tile, mask: target });
     }
   }
-  return kept.length;
+  return found.length;
+};
+
+// The picture sent to the server, which answers as blocksOf does, the logits 256 times larger
+// in whole numbers. Busy for a few seconds only: asked again, then left to this device.
+const PATIENCE = 10;
+const TRIES = 4;
+const TIMEOUT = 30000;
+const ask = async (canvas, { api, install, confidence }) => {
+  const body = await canvas.convertToBlob({ type: "image/webp", quality: 0.95 });
+  for (let tries = 1; ; tries++) {
+    let response, answer;
+    try {
+      response = await fetch(`${api}/v1/detect?confidence=${confidence}`, {
+        method: "POST", body, headers: { "Content-Type": body.type, "X-Install": install }, signal: AbortSignal.timeout(TIMEOUT),
+      });
+      answer = await response.json();
+    } catch (error) {
+      throw Object.assign(new Error(error.message), { kind: "network" });
+    }
+    if (response.ok) {
+      return answer.blocks.map((box) => {
+        const bytes = new DataView(Uint8Array.from(atob(box.cells), (c) => c.charCodeAt(0)).buffer);
+        return { ...box, cells: Float32Array.from({ length: box.w * box.h }, (_, i) => bytes.getInt16(i * 2, true) / 256) };
+      });
+    }
+    const retry = Number(response.headers.get("Retry-After")) || 0;
+    if (response.status !== 429 || retry > PATIENCE || tries === TRIES) throw Object.assign(new Error(answer.detail), { kind: response.status === 429 ? "quota" : "other", retry });
+    await new Promise((resolve) => setTimeout(resolve, retry * 1000));
+  }
 };
 
 // Overlap strips so a line at the boundary still has context on one side.
@@ -123,8 +164,8 @@ function* tiles(width, height, limit = Infinity) {
   }
 }
 
-const run = async ({ data, width, height, confidence }) => {
-  let { ort, session, device } = await load();
+const run = async ({ data, width, height, confidence, api, install }) => {
+  let { ort, session, device } = ONLINE ? { device: "online" } : await load();
   const started = performance.now();
   const blocks = MODEL === TYPER ? [] : null;
   const mask = blocks ? null : new Uint8Array(width * height);
@@ -140,6 +181,11 @@ const run = async ({ data, width, height, confidence }) => {
     ctx.fillStyle = "#727272";
     ctx.fillRect(0, 0, inputW, inputH);
     ctx.drawImage(source, padX, padY, w, h);
+    Object.assign(tile, { inputW, inputH, padX, padY, sx: w / tile.width, sy: h / tile.height });
+    if (ONLINE) {
+      count += paint(null, width, tile, await ask(ctx.canvas, { api, install, confidence }), blocks);
+      continue;
+    }
     const rgba = ctx.getImageData(0, 0, inputW, inputH).data;
     const plane = inputW * inputH;
     const rgb = new Float32Array(3 * plane);
@@ -160,8 +206,7 @@ const run = async ({ data, width, height, confidence }) => {
       input.dispose();
     }
     try {
-      Object.assign(tile, { inputW, inputH, padX, padY, sx: w / tile.width, sy: h / tile.height });
-      count += paint(mask, width, tile, outputs.output0, outputs.output1, confidence, blocks);
+      count += paint(mask, width, tile, blocksOf(outputs.output0, outputs.output1, confidence, blocks ? 4 : 1, inputW, inputH), blocks);
     } finally {
       for (const output of Object.values(outputs)) output.dispose();
     }
@@ -180,6 +225,6 @@ self.onmessage = async ({ data }) => {
     const result = await run(data);
     self.postMessage(result, result.mask ? [result.mask.buffer] : result.blocks.map((b) => b.mask.buffer));
   } catch (error) {
-    self.postMessage({ error: error.message, kind: error.kind });
+    self.postMessage({ error: error.message, kind: error.kind, retry: error.retry });
   }
 };

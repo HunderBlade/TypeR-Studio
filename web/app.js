@@ -7770,8 +7770,8 @@
   // survives, so switching tabs neither keeps an RGBA copy nor loses corrections.
   const detections = new WeakMap();
   const textSteps = new WeakMap();
-  let typeMode = TextMask?.load().engine === "typer";
-  const textStep = (doc = app.doc) => doc && (typeMode || (textBatch?.review && textBatch.detection.engine === "typer")) && textSteps.get(doc.history[doc.historyIndex]);
+  let typeMode = Boolean(TextMask?.typed(TextMask.load().engine));
+  const textStep = (doc = app.doc) => doc && (typeMode || (textBatch?.review && TextMask.typed(textBatch.detection.engine))) && textSteps.get(doc.history[doc.historyIndex]);
   const detectPage = async (doc, pixels, options) => {
     const { engine, confidence } = options;
     const key = [pixels.width, pixels.height, pixels.key, engine, confidence].join("|");
@@ -7781,7 +7781,9 @@
     if (held?.key === key) return held;
     const found = await TextMask.detect(pixels, { ...options, grow: textGrow(doc) });
     found.key = key;
-    // Keep at most one result per engine. Only TypeR has corrections.
+    if (found.fellBack) toast(T("The online detection is busy or can't be reached: Moji works on this device for now."));
+    else if (TextMask.suggestsOnline(found, engine)) toast(T("Slow on this device? Moji can also work online: see the Detect Text options."), true);
+    // Keep at most one result per engine. Only TypeR's has corrections.
     if (found.blocks || doc === app.doc) cache.set(engine, found);
     return found;
   };
@@ -7841,6 +7843,10 @@
     const group = document.createElement("div");
     group.className = "text-types";
     const types = step ? step.types : TextMask.load().types;
+    const name = document.createElement("strong");
+    name.textContent = "Moji";
+    name.title = detectionTitle();
+    group.append(name);
     typeNames.forEach((name, i) => {
       const label = document.createElement("label");
       label.title = typeLabel(i) + (step ? " (" + keyLabel("Alt+" + (i + 1)) + ")" : "");
@@ -7895,8 +7901,8 @@
   const textMaskMessage = (error, engine) => {
     const detail = error && error.detail ? ` (${error.detail})` : "";
     switch (error && error.kind) {
-      case "download": return fill(T("{model} couldn't be downloaded. Check the connection and try again."), { model: engine === "typer" ? "TypeR" : "SafInk" });
-      case "local": return (engine === "typer" ? "TypeR" : "SafInk") + " · " + T("The text detection didn't go through.") + detail;
+      case "download": return fill(T("{model} couldn't be downloaded. Check the connection and try again."), { model: engine === "safink" ? "SafInk" : "Moji" });
+      case "local": return (engine === "safink" ? "SafInk" : "Moji") + " · " + T("The text detection didn't go through.") + detail;
       case "network": return T("The text detection couldn't be reached.");
       case "key": return T("The text detection refused the request.") + detail;
       case "quota": return error.retry ? fill(T("Too many pages sent to the text detection for now. Try again in {seconds} s."), { seconds: error.retry }) : T("Too many pages sent to the text detection for now. Try again in a moment.");
@@ -7919,7 +7925,7 @@
     if (!doc || doc.state.quickMask) return;
     const page = ops.reshapePage();
     const { confidence, engine, types } = TextMask.load();
-    typeMode = engine === "typer";
+    typeMode = TextMask.typed(engine);
     let found;
     textFind.controller = new AbortController();
     textFind.running = true;
@@ -8130,23 +8136,27 @@
   const chooseDetection = (engine) => {
     textFind.controller?.abort();
     TextMask.setEngine(engine);
-    typeMode = engine === "typer";
+    typeMode = TextMask.typed(engine);
     taskBarKey = "";
     renderOptions();
     schedule(false);
   };
-  const engineItem = (engine, label, title) => ({
-    label, title, check: () => TextMask.load().engine === engine, action: () => chooseDetection(engine),
+  // Moji is TypeR's own model; SafInk and Temizle stay for those used to them
+  const engineItem = (engine, name, where, tooltip) => ({
+    label: `${name} (${where})`, title: () => `${name} · ${T(where)}`, where, tooltip,
+    check: () => TextMask.load().engine === engine, action: () => chooseDetection(engine),
   });
   const engineItems = [
-    engineItem("typer", "TypeR", () => "TypeR · " + T("Recommended · Local · 68 MB")),
-    engineItem("safink", "SafInk", () => "SafInk · " + T("Local · 117 MB") + " · CC BY-NC 4.0"),
-    engineItem("online", "Online (Temizle API, free)", () => T("Online (Temizle API, free)") + " · SafInk"),
+    engineItem("typer", "Moji", "On this device · Recommended · 68 MB"),
+    engineItem("typer-online", "Moji", "Online · Free, pages aren't kept", T("Pages are sent to TypeR's server, which doesn't keep them.")),
+    engineItem("safink", "SafInk", "On this device · 117 MB", "CC BY-NC 4.0"),
+    engineItem("online", "Temizle", "Online · Free", "SafInk"),
   ];
   const detectionTitle = () => engineItems.find((item) => item.check()).title();
-  const detectionHint = () => TextMask.load().engine === "typer" ? T("Designed for TypeR") : T("Filtering by type requires TypeR.");
+  const detectionHint = () => TextMask.typed(TextMask.load().engine) ? "" : T("Sorting by type needs Moji.");
   const detectionOptions = () => [
-    { heading: T("Detection engine") }, ...engineItems, { heading: detectionHint() },
+    { heading: T("Moji, by TypeR") }, ...engineItems.slice(0, 2).map((item) => ({ ...item, title: () => T(item.where) })),
+    null, { heading: T("Other engines") }, ...engineItems.slice(2),
     null, batchItem(),
   ];
   // Remove Text in the selection's bar, its menu for the part to take
@@ -8185,7 +8195,7 @@
       find.className = "ctxbar__gen";
       find.innerHTML = ICON.sparkles;
       find.append(textFind.running ? T("Cancel") : T("Detect Text"));
-      find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle() + " · " + detectionHint();
+      find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle();
       find.addEventListener("click", detectOrCancel);
       const line = document.createElement("span");
       line.className = "ctxbar__sep";
@@ -8422,7 +8432,7 @@
     deselect.addEventListener("click", () => app.doc.state.selection ? ops.deselect() : ops.quietSelection(null, "Deselect"));
     const step = textStep();
     if (step) taskBar.append(typeChecks(step));
-    else if (textSelection() && TextMask.load().engine !== "typer") {
+    else if (textSelection() && !TextMask.typed(TextMask.load().engine)) {
       const note = document.createElement("small");
       note.className = "text-engine-note";
       note.textContent = detectionHint();
@@ -8520,7 +8530,12 @@
       taskBar.prepend(taskBarGrip());
     }
     taskBar.hidden = false;
-    const b = selection?.bounds || { left: 0, top: 0, right: doc.width, bottom: doc.height };
+    // Around every block found, ticked or not: ticking a type never moves the bar away from the pointer
+    const step = textStep();
+    const b = (step ? [...step.blocks, ...(selection ? [selection.bounds] : [])] : [selection.bounds])
+      .reduce((all, { left, top, right, bottom }) => all
+        ? { left: Math.min(all.left, left), top: Math.min(all.top, top), right: Math.max(all.right, right), bottom: Math.max(all.bottom, bottom) }
+        : { left, top, right, bottom }, null) || { left: 0, top: 0, right: doc.width, bottom: doc.height };
     const [x0, y0] = toScreen(b.left, b.top);
     const [x1, y1] = toScreen(b.right, b.bottom);
     // Clear of the generations' tray when there's room above the selection
@@ -8535,7 +8550,7 @@
     find.type = "button";
     find.className = "btn btn--small";
     find.textContent = textFind.running ? T("Cancel") : T("Detect Text");
-    find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle() + " · " + detectionHint();
+    find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle();
     if (!TextMask.available()) {
       find.classList.add("is-unavailable");
       find.setAttribute("aria-disabled", "true");
@@ -8700,10 +8715,11 @@
     const saving = document.createElement("p");
     saving.className = "tbatch__saving";
     saving.textContent = T("Chapter pages are saved as PSD beside the originals and closed.");
-    intro.textContent += " " + detectionTitle();
+    const { engine } = TextMask.load();
+    if (engine === "typer-online") intro.textContent += " " + T("Pages are sent to TypeR's server, which doesn't keep them.");
+    else if (!TextMask.typed(engine)) intro.textContent += ` ${detectionTitle()} · ${detectionHint()}`;
     body.append(intro);
-    if (TextMask.load().engine === "typer") body.append(typeChecks());
-    else intro.textContent += " · " + detectionHint();
+    if (TextMask.typed(engine)) body.append(typeChecks());
     body.append(head, list, adding, saving);
     let inputs = null;
     let buttons = [];

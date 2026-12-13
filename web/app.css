@@ -556,6 +556,8 @@ input[type="range"]:disabled::-moz-range-thumb { background: var(--muted); }
 .text-types { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .text-types label, .modal__body .text-types label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; min-height: 24px; }
 .text-types input { margin: 0; }
+.text-types strong { margin-inline-end: 4px; }
+.modal__body .text-types strong { flex-basis: 100%; }
 .text-types [data-kind="0"], .text-block[data-kind="0"] { --kind: #1762c0; }
 .text-types [data-kind="1"], .text-block[data-kind="1"] { --kind: #09744e; }
 .text-types [data-kind="2"], .text-block[data-kind="2"] { --kind: #ba2547; }
