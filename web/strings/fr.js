@@ -1251,6 +1251,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removed": "Texte effacé",
     "Text removed {number}": "Texte effacé {number}",
     "{count} text areas: {plain} on a plain background, {art} over the art.": "{count} zones de texte : {plain} sur fond uni, {art} sur le dessin.",
+    "No text found in the selection.": "Aucun texte trouvé dans la sélection.",
     "No text found on this page.": "Aucun texte trouvé sur cette page.",
     "No text over the art in the selection.": "Aucun texte sur le dessin dans la sélection.",
     "No text on a plain background in the selection.": "Aucun texte sur fond uni dans la sélection.",

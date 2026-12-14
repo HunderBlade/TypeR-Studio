@@ -16675,12 +16675,13 @@
       if (!doc) return null;
       const shown = without ? Object.assign({}, doc, { state: Object.assign({}, doc.state, { layers: doc.state.layers.filter((layer) => layer.id !== without) }) }) : doc;
       const data = sampleData(shown, true);
+      const key = shown.sampleKey;
       // A page in the background keeps no copy of its pixels: a chapter's worth would fill the memory
       if (doc !== app.doc) {
         doc.sampleCache = null;
         doc.sampleKey = null;
       }
-      return { data, width: doc.width, height: doc.height };
+      return { data, width: doc.width, height: doc.height, key };
     },
     // The bubble layer under a point: the topmost one shown there that remembers its shape
     reshapedAt(x, y) {
@@ -16738,6 +16739,14 @@
     },
     // Detect Text and Remove Text (textmask.js): a selection as one byte a pixel over the whole
     // page (1 inside), and back; a selection made from a mask without putting it on the page
+    selectionScope(selection) {
+      const doc = app.doc;
+      const box = selectionBox(doc, selection);
+      const { left, top, right, bottom } = box;
+      if (left >= right || top >= bottom) return null;
+      const mask = selection.mask ? boxMaskOf(doc, selection, box) : null;
+      return { left, top, width: right - left, height: bottom - top, mask };
+    },
     selectionFullMask(selection, of) {
       const doc = of || app.doc;
       return doc && selection ? fullMaskOf(doc, selection) : null;

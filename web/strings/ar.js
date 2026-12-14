@@ -1723,6 +1723,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removed": "نص مُزال",
     "Text removed {number}": "نص مُزال {number}",
     "{count} text areas: {plain} on a plain background, {art} over the art.": "مناطق النص: {count}، منها {plain} على خلفية سادة و{art} فوق الرسم.",
+    "No text found in the selection.": "لم يُعثر على نص في التحديد.",
     "No text found on this page.": "لم يُعثر على نص في هذه الصفحة.",
     "No text over the art in the selection.": "لا يوجد نص فوق الرسم داخل التحديد.",
     "No text on a plain background in the selection.": "لا يوجد نص على خلفية سادة داخل التحديد.",

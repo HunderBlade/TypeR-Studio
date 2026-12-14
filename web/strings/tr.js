@@ -1723,6 +1723,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removed": "Kaldırılan metin",
     "Text removed {number}": "Kaldırılan metin {number}",
     "{count} text areas: {plain} on a plain background, {art} over the art.": "{count} metin alanı: {plain} düz arka planda, {art} çizimin üzerinde.",
+    "No text found in the selection.": "Seçimde metin bulunamadı.",
     "No text found on this page.": "Bu sayfada metin bulunamadı.",
     "No text over the art in the selection.": "Seçimde çizimin üzerinde metin yok.",
     "No text on a plain background in the selection.": "Seçimde düz arka planda metin yok.",

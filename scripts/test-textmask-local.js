@@ -127,6 +127,46 @@ async function checkExtraPass() {
   await assert.rejects(online.run(page), /quota/);
 }
 
+// A narrow crop on a long webtoon. An excluded prediction must not grow
+// back into the selection, even when its bounding box crosses the hole.
+async function checkScopedMasks() {
+  const page = { width: 80, height: 2000, data: new Uint8ClampedArray(80 * 2000 * 4).fill(255) };
+  const scope = { left: 12, top: 1490, width: 24, height: 16, mask: new Uint8Array(24 * 16).fill(1) };
+  const index = (x, y) => (scope.top + y) * page.width + scope.left + x;
+  scope.mask[8 * 24 + 6] = scope.mask[8 * 24 + 18] = 0;
+  page.data[4 * index(18, 8)] = 0;
+  class Worker {
+    constructor(url, options) { this.name = options.name; }
+    terminate() {}
+    postMessage({ data, width, height, referenceSize }) {
+      assert.deepEqual([width, height, referenceSize], [24, 16, 116]);
+      assert.equal(data[4 * (8 * 24 + 18)], 255);
+      const mask = new Uint8Array(24 * 16);
+      mask[8 * 24 + 18] = 1;
+      if (this.name === "typer") {
+        this.onmessage({ data: { blocks: [{ type: 0, left: 0, top: 0, right: 24, bottom: 16, mask }] } });
+      } else {
+        mask[8 * 24 + 5] = 1;
+        this.onmessage({ data: { mask } });
+      }
+    }
+  }
+  const window = {};
+  vm.runInNewContext(source("textmask"), { window, Worker, clearTimeout, setTimeout: () => 0 });
+  const api = window.TypeRTextMask;
+  const opts = { scope, grow: 3, link: 1 };
+  const typed = await api.detect(page, { ...opts, engine: "typer" });
+  assert.equal(typed.blocks.length, 0);
+  const { mask, grown, summary } = await api.detect(page, { ...opts, engine: "safink" });
+  assert.equal(summary.count, 1);
+  assert.equal(mask[index(5, 8)], 1);
+  assert.equal(mask[index(18, 8)], 0);
+  assert.equal(grown[index(4, 8)], 1);
+  assert.equal(grown[index(6, 8)], 0);
+  assert.equal(grown[index(17, 8)], 0);
+  assert.equal(page.data[4 * index(18, 8)], 0);
+}
+
 async function checkChoice() {
   let prefs = '{"confidence":0.4}';
   let calls = 0, terminated = 0;
@@ -223,7 +263,7 @@ async function checkOnline() {
     terminate() {}
   }
   const window = { crypto: globalThis.crypto, addEventListener() {}, localStorage: { getItem: (key) => storage[key] ?? null, setItem(key, value) { storage[key] = value; } } };
-  vm.runInNewContext(source("textmask"), { window, Worker, document: {}, clearTimeout, setTimeout, console: { warn() {} }, Date: { now: () => now } });
+  vm.runInNewContext(source("textmask"), { window, Worker, document: {}, clearTimeout, setTimeout: (...args) => setTimeout(...args).unref(), console: { warn() {} }, Date: { now: () => now } });
   const api = window.TypeRTextMask;
   const page = { data: new Uint8ClampedArray(4), width: 1, height: 1 };
   api.setEngine("typer-online");
@@ -247,7 +287,7 @@ async function checkOnline() {
   assert.ok(!api.suggestsOnline({ device: "webgpu" }, "typer") && !api.suggestsOnline({ device: "wasm" }, "typer-online"));
   assert.ok(api.suggestsOnline({ device: "wasm" }, "typer") && !api.suggestsOnline({ device: "wasm" }, "typer"));
 }
-Promise.all([checkChoice(), checkOnline(), checkExtraPass()]).then(() => console.log("Local text detection checks passed."));
+Promise.all([checkChoice(), checkOnline(), checkExtraPass(), checkScopedMasks()]).then(() => console.log("Local text detection checks passed."));
 
 // Optional integration check with the same headless Chrome as the demos.
 // node scripts/test-textmask-local.js --ui
@@ -260,11 +300,27 @@ async function checkEditor() {
   try {
     await context.route("**/textmask-worker.js", (route) => route.fulfill({
       contentType: "text/javascript",
-      body: `self.onmessage = () => self.postMessage({ blocks: [
-        { type: 0, left: 50, top: 50, right: 100, bottom: 100 },
-        { type: 2, left: 120, top: 140, right: 170, bottom: 200, mask: new Uint8Array(3000).fill(1, 1250, 1300) },
-        { type: 3, left: 200, top: 200, right: 250, bottom: 240 }
-      ] });`,
+      body: `self.onmessage = ({ data: { data, width, height, referenceSize } }) => {
+        if (referenceSize) {
+          if (width === 50) return self.postMessage({ blocks: [] });
+          if (width === 100) return setTimeout(() => self.postMessage({ blocks: [
+            { type: 0, left: 10, top: 10, right: 40, bottom: 40 }
+          ] }), 250);
+          if (width !== 120 || height !== 55 || referenceSize !== 300 ||
+              data[(30*width+30)*4] !== 0 || data[(30*width+31)*4] !== 255) {
+            return self.postMessage({ error: "Unexpected crop" });
+          }
+          return self.postMessage({ blocks: [
+            { type: 0, left: 5, top: 5, right: 50, bottom: 50 },
+            { type: 2, left: 55, top: 10, right: 85, bottom: 40 }
+          ] });
+        }
+        self.postMessage({ blocks: [
+          { type: 0, left: 50, top: 50, right: 100, bottom: 100 },
+          { type: 2, left: 120, top: 140, right: 170, bottom: 200, mask: new Uint8Array(3000).fill(1, 1250, 1300) },
+          { type: 3, left: 200, top: 200, right: 250, bottom: 240 }
+        ] });
+      };`,
     }));
     await page.evaluate(async () => {
       const canvas = document.createElement("canvas");
@@ -335,6 +391,61 @@ async function checkEditor() {
     assert.deepEqual(await pixels(), [0,0,0,0]);
     await page.locator("#ctxbar .text-types input").nth(3).click();
     assert.deepEqual(await pixels(), [0,0,0,1]);
+    await page.keyboard.press("Alt+1");
+    await page.keyboard.press("Alt+3");
+    // New lasso, hole through the lettering and another block wholly in a hole.
+    // The full-page result above is cached, including its manual corrections.
+    await page.evaluate(() => {
+      const { ops, app } = TypeRPhotoshop;
+      ops.lasso([[45,45],[165,45],[165,100],[45,100]], "new");
+      ops.rectangle(76,60,81,90,"subtract");
+      ops.rectangle(95,50,135,90,"subtract");
+      window.limit = ops.selectionFullMask(app.doc.state.selection);
+    });
+    await detect();
+    const scoped = () => page.evaluate(() => {
+      const { ops, app } = TypeRPhotoshop;
+      const full = ops.selectionFullMask(app.doc.state.selection);
+      return [document.querySelectorAll(".text-block").length, full?.[75*300+75], full?.[75*300+76],
+        full?.some((v,i) => v && !window.limit[i])];
+    });
+    assert.deepEqual(await scoped(), [1,1,0,false]);
+    await page.keyboard.press("Alt+1");
+    assert.equal(await page.evaluate(() => TypeRPhotoshop.app.doc.state.selection), null);
+    await page.keyboard.press("Alt+1");
+    assert.deepEqual(await scoped(), [1,1,0,false]);
+    await page.evaluate(() => TypeRPhotoshop.ops.lasso([[2,2],[22,2],[22,22],[2,22]], "add"));
+    await page.keyboard.press("Alt+1");
+    assert.deepEqual(await pixels(), [1,0,0,0]);
+    await page.keyboard.press("Alt+1");
+    assert.deepEqual(await pixels(), [1,1,0,0]);
+    await page.evaluate(() => TypeRPhotoshop.ops.deselect());
+    await detect();
+    assert.deepEqual(await pixels(), [0,1,0,1], "the cropped result did not replace the corrected page");
+    // No detection leaves the original selection intact, including its history.
+    await page.evaluate(() => {
+      const { ops, app } = TypeRPhotoshop;
+      ops.rectangle(5,5,55,55,"new");
+      window.previous = app.doc.state.selection;
+    });
+    await page.keyboard.press("Alt+Shift+d");
+    await page.getByText("No text found in the selection.", { exact: true }).waitFor({ timeout: 5000 });
+    assert.ok(await page.evaluate(() => TypeRPhotoshop.app.doc.state.selection === window.previous));
+    // Changing the selection while a worker is still running supersedes its answer.
+    await page.evaluate(() => TypeRPhotoshop.ops.rectangle(50,50,150,150,"new"));
+    await button.click();
+    await page.evaluate(() => {
+      const { ops, app } = TypeRPhotoshop;
+      ops.rectangle(20,20,40,40,"new");
+      window.previous = app.doc.state.selection;
+    });
+    await button.waitFor();
+    await page.waitForTimeout(100);
+    assert.ok(await page.evaluate(() => TypeRPhotoshop.app.doc.state.selection === window.previous));
+    await page.evaluate(() => TypeRPhotoshop.ops.deselect());
+    await detect();
+    await page.keyboard.press("Alt+1");
+    await page.keyboard.press("Alt+3");
     await page.reload();
     assert.deepEqual(await page.evaluate(() => TypeRTextMask.load().types), [false,true,false,true]);
     console.log("Text selection and history checks passed.");

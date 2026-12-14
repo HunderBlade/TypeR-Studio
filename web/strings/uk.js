@@ -1723,6 +1723,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removed": "Текст прибрано",
     "Text removed {number}": "Текст прибрано {number}",
     "{count} text areas: {plain} on a plain background, {art} over the art.": "Текстових областей: {count} — {plain} на однотонному тлі, {art} на малюнку.",
+    "No text found in the selection.": "У виділеній області тексту не знайдено.",
     "No text found on this page.": "На цій сторінці текст не знайдено.",
     "No text over the art in the selection.": "У виділенні немає тексту на малюнку.",
     "No text on a plain background in the selection.": "У виділенні немає тексту на однотонному тлі.",

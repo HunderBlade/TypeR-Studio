@@ -1723,6 +1723,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removed": "ลบข้อความแล้ว",
     "Text removed {number}": "ลบข้อความแล้ว {number}",
     "{count} text areas: {plain} on a plain background, {art} over the art.": "พื้นที่ข้อความ {count} แห่ง: บนพื้นหลังสีเรียบ {plain} แห่ง บนภาพวาด {art} แห่ง",
+    "No text found in the selection.": "ไม่พบข้อความในพื้นที่ที่เลือก",
     "No text found on this page.": "ไม่พบข้อความบนหน้านี้",
     "No text over the art in the selection.": "ไม่มีข้อความบนภาพวาดในส่วนที่เลือก",
     "No text on a plain background in the selection.": "ไม่มีข้อความบนพื้นหลังสีเรียบในส่วนที่เลือก",

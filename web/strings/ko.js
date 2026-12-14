@@ -1723,6 +1723,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removed": "텍스트 지움",
     "Text removed {number}": "텍스트 지움 {number}",
     "{count} text areas: {plain} on a plain background, {art} over the art.": "텍스트 영역 {count}개: 단색 배경 {plain}개, 그림 위 {art}개.",
+    "No text found in the selection.": "선택 영역에서 텍스트를 찾을 수 없습니다.",
     "No text found on this page.": "이 페이지에서 텍스트를 찾지 못했습니다.",
     "No text over the art in the selection.": "선택 영역에 그림 위 텍스트가 없습니다.",
     "No text on a plain background in the selection.": "선택 영역에 단색 배경 위 텍스트가 없습니다.",

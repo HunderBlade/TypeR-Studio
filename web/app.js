@@ -7777,14 +7777,14 @@
     const key = [pixels.width, pixels.height, pixels.key, engine, confidence].join("|");
     let cache = detections.get(doc);
     if (!cache) detections.set(doc, cache = new Map());
-    const held = cache.get(engine);
+    const held = options.scope ? null : cache.get(engine);
     if (held?.key === key) return held;
     const found = await TextMask.detect(pixels, { ...options, grow: textGrow(doc) });
     found.key = key;
     if (found.fellBack) toast(T("The online detection is busy or can't be reached: Moji works on this device for now."));
     else if (TextMask.suggestsOnline(found, engine)) toast(T("Slow on this device? Moji can also work online: see the Detect Text options."), true);
     // Keep at most one result per engine. Only TypeR's has corrections.
-    if (found.blocks || doc === app.doc) cache.set(engine, found);
+    if (!options.scope && (found.blocks || doc === app.doc)) cache.set(engine, found);
     return found;
   };
   const typedSelection = (step, coalesce) => {
@@ -7923,6 +7923,10 @@
     }
     const doc = app.doc;
     if (!doc || doc.state.quickMask || !(await engineChosen(T("Detect Text"))) || app.doc !== doc) return;
+    const selection = doc.state.selection;
+    const scope = selection && ops.selectionScope(selection);
+    const empty = () => toast(selection ? T("No text found in the selection.") : T("No text found on this page."));
+    if (selection && (!scope || (scope.mask && !scope.mask.includes(1)))) return empty();
     const page = ops.reshapePage();
     const { confidence, engine, types } = TextMask.load();
     typeMode = TextMask.typed(engine);
@@ -7935,7 +7939,7 @@
     schedule(false);
     try {
       found = await detectPage(doc, page, {
-        confidence, engine, signal: textFind.controller.signal,
+        confidence, engine, scope, link: textLink(doc), signal: textFind.controller.signal,
         progress: ({ phase, loaded, total }) => task.say(onPage(phase === "download"
           ? fill(T("Downloading the model… {percent} %"), { percent: Math.floor(100 * loaded / total) })
           : T("Finding the text…"), doc)),
@@ -7955,30 +7959,32 @@
     textFind.landing = true;
     await pageFree(doc);
     textFind.landing = false;
-    if (!app.docs.includes(doc)) return;
+    if (!app.docs.includes(doc) || doc.state.selection !== selection || doc.state.quickMask) return;
+    if (page.width !== doc.width || page.height !== doc.height || TextMask.load().engine !== engine) return;
     // Another page came forward meanwhile: its answer waits, and comes at once there
     if (app.doc !== doc) {
-      toast(fill(T("The text of {name} is found: choose Detect Text again on it."), { name: doc.name }));
+      if (!scope) toast(fill(T("The text of {name} is found: choose Detect Text again on it."), { name: doc.name }));
       return;
     }
-    if (ops.reshapePage().key !== page.key || page.width !== doc.width || page.height !== doc.height || TextMask.load().engine !== engine) return;
+    if (ops.reshapePage().key !== page.key) return;
     if (found.blocks) {
-      if (!found.blocks.length) return toast(T("No text found on this page."));
+      if (!found.blocks.length) return empty();
       gen.open = false;
       typedSelection({ found, blocks: found.blocks, types });
       return;
     }
     const mask = found.mask;
-    const grown = TextMask.dilate(mask, doc.width, doc.height, textGrow(doc));
-    const areas = selectionAreas(doc, grown, page);
-    if (!areas.length) {
-      toast(T("No text found on this page."));
-      return;
+    const grown = found.grown || TextMask.dilate(mask, doc.width, doc.height, textGrow(doc));
+    let summary = found.summary;
+    if (!summary) {
+      const areas = selectionAreas(doc, grown, page);
+      summary = { count: areas.length, plain: areas.filter((area) => area.plain).length };
     }
+    const { count, plain } = summary;
+    if (!count) return empty();
     ops.quietSelection(ops.fullMaskSelection(grown, "text"), "Detect Text");
     textCores.set(doc, mask);
-    const plain = areas.filter((area) => area.plain).length;
-    toast(fill(T("{count} text areas: {plain} on a plain background, {art} over the art."), { count: areas.length, plain, art: areas.length - plain }), true);
+    toast(fill(T("{count} text areas: {plain} on a plain background, {art} over the art."), { count, plain, art: count - plain }), true);
     gen.open = false;
     taskBarKey = "";
     schedule(false);
@@ -8217,6 +8223,17 @@
   // whoever only letters doesn't see it. The marquees have it in their options bar instead, as
   // the Bubble Cleaner also does; and it's always in Select > Text.
   const TEXT_BAR_TOOLS = new Set(["clean", "heal", "patch", "stamp", "historyBrush", "brush", "eraser", "magicEraser", "lasso", "polygon", "wand", "quickSelect"]);
+  const detectTitle = () => [detectionTitle(), keyLabel(selectTextItem.keys)].filter(Boolean).join(" · ");
+  const detectButton = () => {
+    const find = document.createElement("button");
+    find.type = "button";
+    find.className = "ctxbar__gen";
+    find.innerHTML = ICON.sparkles;
+    find.append(textFind.running ? T("Cancel") : T("Detect Text"));
+    find.title = textFind.running ? T("Cancel") + " (Esc)" : detectTitle();
+    find.addEventListener("click", detectOrCancel);
+    return find;
+  };
   const placeTextBar = (doc) => {
     const several = app.docs.length > 1;
     const picked = several ? pickedDocs() : [];
@@ -8225,13 +8242,7 @@
       taskBarKey = key;
       taskBar.textContent = "";
       taskBar.setAttribute("aria-label", T("Contextual Task Bar"));
-      const find = document.createElement("button");
-      find.type = "button";
-      find.className = "ctxbar__gen";
-      find.innerHTML = ICON.sparkles;
-      find.append(textFind.running ? T("Cancel") : T("Detect Text"));
-      find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle();
-      find.addEventListener("click", detectOrCancel);
+      const find = detectButton();
       const line = document.createElement("span");
       line.className = "ctxbar__sep";
       const hide = iconButton("close", T("Hide the contextual task bar"), false, () => setTaskBar(false));
@@ -8473,6 +8484,7 @@
       note.textContent = detectionHint();
       taskBar.append(note);
     }
+    if (TextMask && !textSelection() && !gen.open && !maskPainting()) taskBar.append(detectButton(), separator());
     if (!Gen || (step && !app.doc.state.selection)) {
       taskBar.append(deselect, separator(), hide);
       return;
@@ -8585,7 +8597,7 @@
     find.type = "button";
     find.className = "btn btn--small";
     find.textContent = textFind.running ? T("Cancel") : T("Detect Text");
-    find.title = textFind.running ? T("Cancel") + " (Esc)" : detectionTitle();
+    find.title = textFind.running ? T("Cancel") + " (Esc)" : detectTitle();
     if (!TextMask.available()) {
       find.classList.add("is-unavailable");
       find.setAttribute("aria-disabled", "true");
@@ -22784,6 +22796,7 @@
   const searchItem = { label: "Search…", keys: "Cmd+F", anywhere: true, keepsTransform: true, enabled: () => !panelModal(), action: () => openSearch() };
   // Edit > Clear's keys, as the user set them
   const clearKeys = () => { const clear = SHORTCUTS.find((one) => one.id === "Edit:Clear"); return (clear && clear.item.keys) || ""; };
+  const selectTextItem = { label: "Text", id: "Select: Text", keys: "Alt+Shift+D", enabled: () => hasDoc() && !textFind.running && TextMask.available(), action: () => selectText() };
   const MENUS = [
     ["File", [
       { label: "New…", keys: DESKTOP ? "Cmd+N" : "Alt+Cmd+N", action: newDocument },
@@ -22985,7 +22998,7 @@
       { label: "Inverse", keys: "Shift+Cmd+I", enabled: hasSelection, action: () => ops.invert() },
       null,
       { label: "Colour Range…", id: "Color Range…", enabled: hasDoc, action: () => openColorRange() },
-      ...(TextMask ? [{ label: "Text", id: "Select: Text", enabled: () => hasDoc() && !textFind.running && TextMask.available(), action: () => selectText() }, { label: "Detection engine", submenu: engineItems }] : []),
+      ...(TextMask ? [selectTextItem, { label: "Detection engine", submenu: engineItems }] : []),
       null,
       { label: "Expand…", enabled: hasSelection, action: () => askRadius(T("Expand selection"), (r) => ops.grow(r)) },
       { label: "Contract…", enabled: hasSelection, action: () => askRadius(T("Contract selection"), (r) => ops.grow(-r)) },

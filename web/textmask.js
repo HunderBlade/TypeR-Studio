@@ -185,7 +185,7 @@
       try {
         const data = new Uint8ClampedArray(page.data);
         const online = engine === "typer-online" ? { api: load().typerUrl, install: installId() } : {};
-        worker.postMessage({ data, width: page.width, height: page.height, confidence, ...online }, [data.buffer]);
+        worker.postMessage({ data, width: page.width, height: page.height, referenceSize: page.referenceSize, confidence, ...online }, [data.buffer]);
       } catch (error) {
         fail(error);
       }
@@ -223,19 +223,64 @@
     return { ...await detectLocal(page, "typer", confidence, signal, progress), fellBack };
   };
 
-  const detect = async (page, { signal, confidence, engine = load().engine, progress, grow = 0 } = {}) => {
+  // Only this crop can reach a worker or a remote encoder. Keep the original
+  // selection separately so history never needs to hold on to the RGBA copy.
+  const cropPage = (page, { left, top, width, height, mask }) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      const start = ((top + y) * page.width + left) * 4;
+      data.set(page.data.subarray(start, start + width * 4), y * width * 4);
+    }
+    if (mask) {
+      for (let i = 0; i < mask.length; i++) if (!mask[i]) data.fill(255, i * 4, i * 4 + 4);
+    }
+    const referenceSize = Math.min(Math.max(page.width, page.height), Math.round(1.45 * Math.min(page.width, page.height)));
+    return { data, width, height, referenceSize };
+  };
+
+  // Masks are local to the crop, or to a block within it. Clip before growth
+  // so a letter in a hole cannot seed a selection just outside that hole.
+  const clip = (mask, scope, x = 0, y = 0, stride = scope?.width) => {
+    if (scope?.mask) {
+      for (let row = 0; row * stride < mask.length; row++) {
+        const offset = (y + row) * scope.width + x;
+        for (let i = 0; i < stride; i++) mask[row * stride + i] &= scope.mask[offset + i];
+      }
+    }
+    return mask;
+  };
+  const pageMask = (page, local, { left, top, width, height }) => {
+    const full = new Uint8Array(page.width * page.height);
+    for (let y = 0; y < height; y++) full.set(local.subarray(y * width, (y + 1) * width), (y + top) * page.width + left);
+    return full;
+  };
+
+  const detect = async (original, { signal, confidence, engine = load().engine, progress, grow = 0, link, scope } = {}) => {
+    const page = scope ? cropPage(original, scope) : original;
     const config = load();
     const wanted = typed(engine) ? TYPER_CONFIDENCE : Number.isFinite(confidence) ? confidence : config.confidence;
     const result = engine === "online" ? await detectRemote(page, config, wanted, signal) 
       : await (engine === "typer-online" ? detectOnline(page, wanted, signal, progress) : detectLocal(page, engine, wanted, signal, progress));
     if (result.blocks) {
-      result.blocks = prepareBlocks(page, result.blocks, grow);
+      result.blocks = prepareBlocks(page, result.blocks, grow, scope);
+      if (scope) result.count = result.blocks.length;
       return result;
     }
+    clip(result.mask, scope);
     try {
       ellipses(result.mask, page.data, page.width, page.height);
     } catch (error) {
       console.warn("TypeR web: the dots of the page could not be looked for", error);
+    }
+    if (scope) {
+      // Split and measure the cropped pixels before returning to document coordinates.
+      const { width, height } = page;
+      const core = clip(result.mask, scope);
+      const grown = clip(dilate(core, width, height, grow), scope);
+      const areas = areasOf(grown, page.data, width, height, link, grow);
+      result.summary = { count: areas.length, plain: areas.filter((area) => area.plain).length };
+      result.grown = pageMask(original, grown, scope);
+      result.mask = pageMask(original, core, scope);
     }
     return result;
   };
@@ -509,18 +554,28 @@
   };
 
   // Keep the grown masks cropped, including their fringe beyond the box.
-  const prepareBlocks = (page, blocks, grow) => blocks.map((box) => {
+  const prepareBlocks = (page, blocks, grow, scope) => blocks.map((box) => {
     const x = Math.max(0, box.left - grow), y = Math.max(0, box.top - grow);
     const w = Math.min(page.width, box.right + grow) - x, h = Math.min(page.height, box.bottom + grow) - y;
-    const letters = letterMask(page, box);
-    if (!grow) return { ...box, x, y, w, h, mask: letters };
-    const mask = new Uint8Array(w * h);
     const stride = box.right - box.left;
-    for (let j = 0; j < box.bottom - box.top; j++) {
-      mask.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
+    // A bubble's fallback on a white background can fill the whole box. Reject
+    // predictions whose only strokes were in a hole before that refinement.
+    if (scope?.mask && box.mask?.includes(1) && !clip(box.mask, scope, box.left, box.top, stride).includes(1)) return null;
+    const letters = clip(letterMask(page, box), scope, box.left, box.top, stride);
+    if (scope && !letters.includes(1)) return null;
+    let mask = letters;
+    if (grow) {
+      const core = new Uint8Array(w * h);
+      for (let j = 0; j < box.bottom - box.top; j++) {
+        core.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
+      }
+      mask = clip(dilate(core, w, h, grow), scope, x, y, w);
     }
-    return { ...box, x, y, w, h, mask: dilate(mask, w, h, grow) };
-  });
+    // Store both the clickable box and the clipped mask in page coordinates.
+    const dx = scope?.left || 0, dy = scope?.top || 0;
+    return { ...box, left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy,
+      x: x + dx, y: y + dy, w, h, mask };
+  }).filter(Boolean);
   const correctBlock = (blocks, block, type) => type < 0
     ? blocks.filter((b) => b !== block)
     : blocks.map((b) => b === block ? { ...b, type } : b);
@@ -1318,7 +1373,7 @@
   // painted, and only the rest, as one area, is left to the model. The parts are taken closer
   // and closer: first those a third of `link` apart, then, of those still not on a plain
   // background, those that don't touch (letters a few pixels from a word beside them).
-  const areasOf = (full, rgba, w, h, link, grow = 4) => {
+  const areasOf = (full, rgba, w, h, link, grow = 4, least = 12) => {
     const band = Math.max(6, grow + 3);
     const judge = (area) => {
       const whole = area.data;
@@ -1328,7 +1383,7 @@
     };
     const links = [...new Set([Math.max(1, Math.round(link / 3)), 1])];
     const areas = [];
-    split(full, w, h, link).forEach((area) => {
+    split(full, w, h, link, least).forEach((area) => {
       judge(area);
       if (area.plain) {
         areas.push(area);
