@@ -275,6 +275,38 @@ async function main() {
     await advanced.getByRole("button", { name: "Reset to Default" }).click();
     await saveSettings();
     assert.equal(await page.evaluate(() => TypeRGenerative.load().oneGenerationPrompt), "");
+    // A Moji block and a mask from a different detector, both already clipped
+    // to the lasso. Changing the extra margin cannot fill the hole or leak out.
+    for (const engine of ["typer", "safink"]) {
+      await page.evaluate(async (engine) => {
+        await fixture(engine + "-lasso.png");
+        TypeRTextMask.setEngine(engine);
+        const { ops, app } = TypeRPhotoshop;
+        ops.lasso([[71,65],[110,65],[110,115],[71,115]], "new");
+        ops.rectangle(76,75,79,80,"subtract");
+        window.limit = ops.selectionFullMask(app.doc.state.selection);
+        TypeRTextMask.detect = async ({ width, height }, { scope }) => {
+          if (!scope?.mask) throw Error("Missing lasso");
+          const mask = new Uint8Array(width * height);
+          for (let y = 74; y < 90; y++) mask.fill(1, y * width + 74, y * width + 90);
+          mask.forEach((v, i) => { if (!limit[i]) mask[i] = 0; });
+          if (engine === "safink") return { mask };
+          return { blocks: [{ type: 0, left: 74, top: 74, right: 90, bottom: 90,
+            x: 0, y: 0, w: width, h: height, mask }] };
+        };
+      }, engine);
+      await page.keyboard.press("Alt+Shift+d");
+      await button("Remove Text").waitFor();
+      for (const once of [true, false, true]) {
+        await toggle.setChecked(once);
+        const inside = await page.evaluate(() => {
+          const { ops, app } = TypeRPhotoshop;
+          const selected = ops.selectionFullMask(app.doc.state.selection);
+          return [selected[82 * app.doc.width + 84], selected.some((v, i) => v && !limit[i])];
+        });
+        assert.deepEqual(inside, [1, false], engine + " respects the lasso with One Generation " + once);
+      }
+    }
     console.log("One Generation OK: local white and colour fills without Google, mixed pages, original pixels, manual mask with a hole, detection, undo, batch, custom prompt, shortcut and normal crops");
   } finally {
     await browser.close();
