@@ -16,7 +16,8 @@ if (!fontFile || !ps) {
   console.log("Usage: node scripts/test-fonts-live.js <font.ttf> <its PostScript name>");
   process.exit(2);
 }
-const WORK = fs.mkdtempSync(path.join(os.tmpdir(), "typer-fonts-live-"));
+const TEMP = fs.realpathSync(os.tmpdir());
+const WORK = fs.mkdtempSync(path.join(TEMP, "typer-fonts-live-"));
 const FONTS = path.join(WORK, "fonts");
 fs.mkdirSync(FONTS);
 let failed = 0;
@@ -28,12 +29,13 @@ const step = (name, ok, detail) => {
 const main = async () => {
   const clean = { ...process.env };
   delete clean.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({
-    executablePath: electronPath,
-    args: [DESKTOP],
-    env: { ...clean, TYPER_TEST: "1", TYPER_USER_DATA: path.join(WORK, "profile"), TYPER_NO_UPDATE: "1", TYPER_UPDATE_SITE: "http://127.0.0.1:9", TYPER_TEST_FONTS: FONTS },
-  });
+  let app;
   try {
+    app = await _electron.launch({
+      executablePath: electronPath,
+      args: [DESKTOP],
+      env: { ...clean, TYPER_TEST: "1", TYPER_USER_DATA: path.join(WORK, "profile"), TYPER_NO_UPDATE: "1", TYPER_UPDATE_SITE: "http://127.0.0.1:9", TYPER_TEST_FONTS: FONTS },
+    });
     const page = await app.firstWindow();
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error).slice(0, 200)));
@@ -67,15 +69,25 @@ const main = async () => {
     }, ps);
     step("loaded under its own family, with its file", drawn);
 
-    // Reload Fonts, from the File menu: nothing new now
-    const menu = await page.evaluate(() => window.TypeRApp.MENUS.some(([, items]) => items.some((item) => item && item.label === "Reload Fonts")));
-    step("File > Reload Fonts is in the menus", menu);
+    const menu = await page.evaluate(async () => {
+      const text = window.TypeRApp.MENUS.find(([label]) => label === "Text");
+      const fonts = text?.[1].find((item) => item?.label === "Fonts");
+      const reload = fonts?.submenu.find((item) => item?.label === "Reload Fonts");
+      if (!reload) return false;
+      const found = await reload.action();
+      return Array.isArray(found) && found.length === 0;
+    });
+    step("Text > Fonts > Reload Fonts runs and finds no additional fonts", menu);
     const again = await page.evaluate(() => window.TypeRFonts.refreshInstalled(true));
     step("Reload Fonts finds nothing more the second time", again.added === 0, JSON.stringify(again));
     step("no page error", errors.length === 0, errors.join(" | "));
   } finally {
-    await app.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => {});
-    fs.rmSync(WORK, { recursive: true, force: true });
+    await app?.close();
+    const resolved = fs.realpathSync(WORK);
+    if (path.dirname(resolved) !== TEMP || !path.basename(resolved).startsWith("typer-fonts-live-")) {
+      throw new Error("Unexpected live-font test directory");
+    }
+    fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   }
 };
 
