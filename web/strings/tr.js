@@ -1721,6 +1721,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removal prompt": "Metin silme istemi",
     "Your prompt replaces the default for {mode} only.": "İsteminiz yalnızca “{mode}” modunda varsayılan istemin yerini alır.",
     "Edit default prompt": "Varsayılan istemi düzenle",
+    "Gemini receives the whole page once. Only selected areas change.": "Gemini sayfanın tamamını tek seferde alır. Yalnızca seçili alanlar değişir.",
     "Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.": "Sayfanın tamamını Gemini’ye tek seferde göndererek kredi tasarrufu yapın. 10 alanı yeniden çizmek için 10 yerine 1 üretim yeterlidir. Yalnızca seçili alanlar değişir.",
     "Remove All Text": "Tüm metni kaldır",
     "Only Over the Art (Generative Fill)": "Yalnızca çizimin üzerinde (Üretken Dolgu)",

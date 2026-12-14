@@ -1721,6 +1721,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removal prompt": "Câu lệnh xóa chữ",
     "Your prompt replaces the default for {mode} only.": "Câu lệnh của bạn chỉ thay thế câu lệnh mặc định trong chế độ “{mode}”.",
     "Edit default prompt": "Sửa câu lệnh mặc định",
+    "Gemini receives the whole page once. Only selected areas change.": "Gemini nhận toàn bộ trang trong một lần. Chỉ các vùng đã chọn thay đổi.",
     "Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.": "Tiết kiệm tín dụng bằng cách gửi cả trang cho Gemini một lần. Để vẽ lại 10 vùng, bạn chỉ cần tạo ảnh 1 lần thay vì 10. Chỉ các vùng đã chọn thay đổi.",
     "Remove All Text": "Xóa toàn bộ chữ",
     "Only Over the Art (Generative Fill)": "Chỉ trên hình vẽ (Tô tạo sinh)",

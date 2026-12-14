@@ -1721,6 +1721,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removal prompt": "Prompt untuk menghapus teks",
     "Your prompt replaces the default for {mode} only.": "Prompt Anda menggantikan prompt bawaan hanya dalam mode “{mode}”.",
     "Edit default prompt": "Edit prompt bawaan",
+    "Gemini receives the whole page once. Only selected areas change.": "Gemini menerima seluruh halaman sekaligus. Hanya area yang dipilih yang berubah.",
     "Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.": "Hemat kredit dengan mengirim seluruh halaman ke Gemini sekali saja. Untuk menggambar ulang 10 area, cukup 1 kali pembuatan gambar, bukan 10. Hanya area yang dipilih yang berubah.",
     "Remove All Text": "Hapus Semua Teks",
     "Only Over the Art (Generative Fill)": "Hanya di Atas Gambar (Isian Generatif)",

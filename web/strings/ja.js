@@ -1721,6 +1721,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removal prompt": "文字消去用のプロンプト",
     "Your prompt replaces the default for {mode} only.": "「{mode}」モードでのみ、既定のプロンプトの代わりに使用します。",
     "Edit default prompt": "既定のプロンプトを編集",
+    "Gemini receives the whole page once. Only selected areas change.": "ページ全体を一度に Gemini に送信します。選択範囲だけが変更されます。",
     "Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.": "ページ全体を一度に Gemini に送ってクレジットを節約します。10 か所を描き直す場合も、10 回ではなく 1 回の生成で済みます。選択範囲だけが変更されます。",
     "Remove All Text": "すべてのテキストを消去",
     "Only Over the Art (Generative Fill)": "絵の上のみ（生成塗りつぶし）",

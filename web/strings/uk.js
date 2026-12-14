@@ -1721,6 +1721,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removal prompt": "Промпт для видалення тексту",
     "Your prompt replaces the default for {mode} only.": "Ваш промпт замінює стандартний лише в режимі «{mode}».",
     "Edit default prompt": "Змінити стандартний промпт",
+    "Gemini receives the whole page once. Only selected areas change.": "Gemini отримує всю сторінку за один раз. Змінюються лише виділені ділянки.",
     "Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.": "Заощаджуйте кредити, надсилаючи всю сторінку в Gemini за один раз. Щоб перемалювати 10 ділянок, достатньо однієї генерації замість 10. Змінюються лише виділені ділянки.",
     "Remove All Text": "Прибрати весь текст",
     "Only Over the Art (Generative Fill)": "Лише на малюнку (Генеративна заливка)",

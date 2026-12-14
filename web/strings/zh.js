@@ -1721,6 +1721,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Text removal prompt": "文字去除提示词",
     "Your prompt replaces the default for {mode} only.": "仅在“{mode}”模式下使用你的提示词替代默认提示词。",
     "Edit default prompt": "编辑默认提示词",
+    "Gemini receives the whole page once. Only selected areas change.": "将整页一次性发送给 Gemini。仅修改选中区域。",
     "Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.": "将整页一次性发送给 Gemini，节省点数。重绘 10 个区域也只需生成 1 次，无需生成 10 次。仅修改选中区域。",
     "Remove All Text": "去除所有文字",
     "Only Over the Art (Generative Fill)": "仅画面上的（创成式填充）",

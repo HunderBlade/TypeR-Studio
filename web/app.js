@@ -8816,8 +8816,8 @@
     return account;
   };
   const removalPrice = (account) => {
-    if (account.service === "adobe") return T("Uses your Adobe plan's generative credits. Photoshop can stay closed. Experimental connection to Firefly web.");
-    if (account.service === "gemini") return T("Uses your Google AI plan's image limits in the Gemini app, no API key. Experimental connection to the Gemini app.");
+    if (account.service === "adobe") return T("Uses Adobe generative credits · experimental.");
+    if (account.service === "gemini") return T("Uses your Google AI image limits · experimental.");
     if (Gen.isLocal(account.service)) return fill(T("{model} runs on this device: nothing to pay."), { model: modelName(account) });
     if (!Gen.ready(account)) return fill(T("{service} needs its key: Generative Fill's settings open before it starts."), { service: serviceName(account.service) });
     const price = Gen.priceOf(account, account.service, Gen.modelOf(account));
@@ -8854,13 +8854,15 @@
     body.className = "tbatch";
     const intro = document.createElement("p");
     intro.textContent = T("Detects and removes text in the background while you work.");
+    const toolbar = document.createElement("div");
+    toolbar.className = "tbatch__toolbar";
     const head = document.createElement("label");
     head.className = "tbatch__all";
     const all = document.createElement("input");
     all.type = "checkbox";
     all.checked = true;
     const allText = document.createElement("span");
-    head.append(all, allText);
+    head.append(all, T("Pages"), allText);
     const list = document.createElement("div");
     list.className = "tbatch__pages";
     // A row: an open page ({ doc }) or one of the chapter's pages no tab shows ({ ref })
@@ -8898,7 +8900,8 @@
     const addFiles = document.createElement("button");
     addFiles.type = "button";
     addFiles.className = "btn btn--small";
-    addFiles.textContent = T("Add Pages…");
+    addFiles.innerHTML = ICON.plus;
+    addFiles.append(T("Add Pages…"));
     addFiles.addEventListener("click", () => addOpened(async () => {
       const entries = await pickBatchFiles();
       if (entries.length) await openFiles(entries);
@@ -8906,6 +8909,9 @@
     const addChapter = document.createElement("button");
     addChapter.type = "button";
     addChapter.className = "btn btn--small";
+    addChapter.innerHTML = ICON.folder;
+    const chapterText = document.createElement("span");
+    addChapter.append(chapterText);
     const closedPages = () => (chapter ? chapter.pages.filter((page) => !app.docs.some((doc) => doc.path === pageKey(page)) && !pages.some((one) => one.ref === page)) : []);
     addChapter.addEventListener("click", () => {
       closedPages().forEach((ref) => addRow({ ref }, true));
@@ -8916,7 +8922,7 @@
     const syncAdding = () => {
       const closed = closedPages().length;
       addChapter.hidden = !closed;
-      addChapter.textContent = fill(T("Add the Chapter's Pages ({count})"), { count: closed });
+      chapterText.textContent = fill(T("Add the Chapter's Pages ({count})"), { count: closed });
       addFiles.disabled = addChapter.disabled = false;
     };
     syncAdding();
@@ -8925,27 +8931,30 @@
     const saving = document.createElement("p");
     saving.className = "tbatch__saving";
     saving.textContent = T("Chapter pages are saved as PSD beside the originals and closed.");
+    toolbar.append(head, adding);
+    body.append(toolbar, list, saving);
+    const detection = document.createElement("div");
+    detection.className = "tbatch__detection";
     const { engine } = TextMask.load();
-    if (engine === "typer-online") intro.textContent += " " + T("Pages are sent to TypeR's server, which doesn't keep them.");
-    else if (!TextMask.typed(engine)) intro.textContent += ` ${detectionTitle()} · ${detectionHint()}`;
-    body.append(intro);
-    if (TextMask.typed(engine)) body.append(typeChecks());
-    body.append(head, list, adding, saving);
+    const engineLabel = document.createElement("span");
+    engineLabel.className = "tbatch__engine";
+    engineLabel.textContent = detectionTitle();
+    engineLabel.title = T("Detection engine");
+    const generation = document.createElement("div");
+    generation.className = "tbatch__generation";
+    const once = document.createElement("div");
+    once.className = "tbatch__once";
     let inputs = null;
     let buttons = [];
     const sync = () => {
       const count = pages.filter(({ box }) => box.checked).length;
       saving.hidden = !pages.some(({ box, ref }) => ref && box.checked);
-      allText.textContent = fill(T("Open pages ({count} of {total})"), { count, total: pages.length });
+      allText.textContent = `${count} / ${pages.length}`;
       all.checked = count === pages.length;
       all.indeterminate = count > 0 && count < pages.length;
       buttons.forEach((button) => { button.disabled = !count; });
-      if (inputs && inputs.model) inputs.model.disabled = inputs.which.value === "plain";
-      if (inputs?.once) {
-        const hidden = inputs.model.disabled || !inputs.model.value.startsWith("gemini|");
-        inputs.once.parentElement.hidden = hidden;
-        inputs.once.parentElement.nextElementSibling.hidden = hidden;
-      }
+      generation.hidden = inputs.which.value === "plain";
+      once.hidden = !inputs.model?.value.startsWith("gemini|");
     };
     all.addEventListener("change", () => {
       pages.forEach(({ box }) => { box.checked = all.checked; });
@@ -8956,7 +8965,7 @@
     const current = Gen ? `${account.service}|${Gen.modelOf(account)}` : "";
     const fields = [{ id: "which", label: T("Text to remove"), value: Gen ? (["all", "art", "plain"].includes(saved.which) ? saved.which : "all") : "plain", options: Gen ? [["all", T("All the text")], ["art", T("Only Over the Art (Generative Fill)")], ["plain", T("Only on Plain Backgrounds")]] : [["plain", T("Only on Plain Backgrounds")]] }];
     if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices, hint: (value) => removalPrice(accountFor(value)) });
-    if (Gen?.SERVICES.gemini) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: oneGenerationHint });
+    if (Gen?.SERVICES.gemini) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Gemini receives the whole page once. Only selected areas change.") });
     const answer = (values, review) => {
       const docs = pages.filter(({ box, doc, ref }) => box.checked && (ref ? chapter && chapter.pages.includes(ref) : app.docs.includes(doc))).map(({ doc, ref }) => (ref ? { ref } : { doc }));
       if (!values || !docs.length) {
@@ -8978,13 +8987,41 @@
       fields,
       ok: T("Start Now"),
       also: T("Review Page by Page"),
-      ready: (found) => {
+      ready: (found, form) => {
         inputs = found;
+        const scope = inputs.which.parentElement;
+        inputs.which.setAttribute("aria-label", T("Text to remove"));
+        scope.firstElementChild.append(engineLabel);
+        detection.append(scope);
+        if (TextMask.typed(engine)) detection.append(typeChecks());
+        if (engine === "typer-online" || !TextMask.typed(engine)) {
+          const hint = document.createElement("p");
+          hint.className = "modal__hint";
+          hint.textContent = engine === "typer-online" ? T("Pages are sent to TypeR's server, which doesn't keep them.") : detectionHint();
+          detection.append(hint);
+        }
+        form.append(detection);
+        if (inputs.model) {
+          const model = inputs.model.parentElement;
+          generation.append(model, model.nextElementSibling);
+          form.append(generation);
+        }
+        if (inputs.once) {
+          inputs.once.className = "set__switch";
+          const label = inputs.once.parentElement;
+          label.className = "set__row";
+          label.title = oneGenerationHint();
+          once.append(label, label.nextElementSibling);
+          generation.append(once);
+        }
         inputs.which.addEventListener("change", sync);
         inputs.model?.addEventListener("change", sync);
       },
     }).then((values) => answer(values, Boolean(values && values.also)));
     ui.modal.classList.add("modal--tbatch");
+    const title = ui.modal.querySelector(".modal__head");
+    title.insertAdjacentHTML("afterbegin", ICON.magicEraser);
+    title.append(intro);
     buttons = Array.from(ui.modal.querySelectorAll(".modal__foot .btn:not(:first-child)"));
     sync();
   });
