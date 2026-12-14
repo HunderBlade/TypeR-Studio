@@ -1,4 +1,5 @@
 {"notes": [
+  {"id":"1dafe37eadc7","at":"2026-12-14T13:40:27+01:00","kind":"fix","text":"Keep Remove Text actions visible when selecting many pages","lang":{"fr":"Les boutons d’Effacer le texte sur plusieurs pages restent visibles même avec une longue liste de pages"}},
   {"id":"b9fd8163ed6b","at":"2026-12-14T12:31:40+01:00","kind":"fix","text":"Remove Text preserves pale angled screentones","lang":{"fr":"Effacer le texte préserve aussi les trames pâles inclinées"}},
   {"id":"6dd5bc4c8061","at":"2026-12-14T12:30:50+01:00","kind":"feat","text":"Run Detect Text inside a selection (Alt+Shift+D)","lang":{"fr":"Détecter le texte se limite à la sélection active, même au lasso (Alt+Maj+D)"}},
   {"id":"4db4e7a2c67c","at":"2026-12-14T12:30:50+01:00","kind":"fix","text":"Moji picks up faint text on large pages with fewer duplicate selections","lang":{"fr":"Moji repère mieux les textes pâles sur les grandes pages et sélectionne moins souvent le même texte deux fois"}},
@@ -147,6 +148,5 @@
   {"id":"7f11071b8b49","at":"2026-11-25T08:31:35+01:00","kind":"fix","text":"Resizing the box of a text across two pages no longer stops halfway when the text leaves one of them","lang":{"fr":"Redimensionner le cadre d’un texte sur deux pages ne s’interrompt plus quand le texte quitte l’une d’elles"}},
   {"id":"8bef36c3a33a","at":"2026-11-25T08:23:40+01:00","kind":"feat","text":"Auto Perspective moves to A: P is now the Pen's, as in Photoshop","lang":{"fr":"La Perspective automatique passe sur A : P est désormais la touche de la Plume, comme dans Photoshop"}},
   {"id":"dba6954e8290","at":"2026-11-25T08:19:46+01:00","kind":"feat","text":"Learn the Line Breaks panel in 2 minutes, with its guide and a 9-step practice","lang":{"fr":"Apprenez le panneau Retours à la ligne en 2 minutes, avec son guide et un entraînement en 9 étapes"}},
-  {"id":"7abb3ccbe09e","at":"2026-11-25T08:19:43+01:00","kind":"fix","text":"The Line Breaks panel opens and closes with Alt+Cmd+L (Shift+L picks the Polygonal Lasso, as before)","lang":{"fr":"Le panneau Retours à la ligne s’ouvre et se ferme avec Alt+Cmd+L (Maj+L reste au Lasso polygonal)"}},
-  {"id":"0af36b775c96","at":"2026-11-25T08:12:07+01:00","kind":"feat","text":"Reuse your last 5 gradients in one click, next to the text colour (Shift+G: the last)","lang":{"fr":"Les 5 derniers dégradés à côté de la couleur du texte, à réappliquer en un clic (Maj+G pour le dernier)"}}
+  {"id":"7abb3ccbe09e","at":"2026-11-25T08:19:43+01:00","kind":"fix","text":"The Line Breaks panel opens and closes with Alt+Cmd+L (Shift+L picks the Polygonal Lasso, as before)","lang":{"fr":"Le panneau Retours à la ligne s’ouvre et se ferme avec Alt+Cmd+L (Maj+L reste au Lasso polygonal)"}}
 ]}
