@@ -2,23 +2,70 @@
   "highlights": [
     {
       "id": "moji",
-      "at": "2026-12-13T17:00:00+01:00",
+      "at": "2026-12-14T12:35:37+01:00",
       "icon": "text",
       "title": {
-        "en": "Moji, TypeR’s own text detection",
-        "fr": "Moji, la détection de texte de TypeR"
+        "en": "Moji, a new text detection model for TypeR",
+        "fr": "Moji, la détection de texte conçue pour TypeR"
       },
       "text": {
-        "en": "Moji finds every text on the page and sorts it: bubbles, outside bubbles, SFX, text on objects. Untick what you want to keep, click a block to correct it, then Remove Text. It works on your device, or online for free when it’s too slow.",
-        "fr": "Moji trouve tous les textes de la page et les trie : bulles, hors-bulle, SFX, texte incrusté. Décochez ce que vous voulez garder, cliquez sur un bloc pour le corriger, puis Effacer le texte. Il fonctionne sur votre appareil, ou en ligne gratuitement quand c’est trop lent."
+        "en": "Moji sorts text into four groups. It recognises dialogue in bubbles, text outside bubbles, sound effects (SFX) and text on objects. Want to keep the sound effects? Uncheck SFX, then click Remove Text. Moji runs on your device or online for free.",
+        "fr": "Notre nouveau modèle distingue le texte des bulles, le hors-bulle, les onomatopées (SFX) et le texte incrusté. Pour garder les onomatopées, décochez SFX avant d’effacer le texte. La détection fonctionne sur votre appareil ou gratuitement en ligne."
       },
       "where": {
-        "en": "Detect Text, under the page, or Select → Text",
-        "fr": "Détecter le texte, sous la page, ou Sélection → Texte"
+        "en": "Select → Text (Alt+Shift+D)",
+        "fr": "Sélection → Texte (Alt+Maj+D)"
       },
       "demo": "moji.mp4",
       "poster": "moji.webp",
-      "covers": ["ca81a336c151", "496ca02e3762"]
+      "covers": [
+        "ca81a336c151",
+        "496ca02e3762"
+      ]
+    },
+    {
+      "id": "one-generation",
+      "at": "2026-12-14T12:35:37+01:00",
+      "icon": "sparkles",
+      "title": {
+        "en": "One Generation per page",
+        "fr": "Une seule génération par page"
+      },
+      "text": {
+        "en": "With your Gemini account, Nano Banana Pro can redraw ten areas in one generation. You save credits and the result can look almost identical to redrawing each area separately. Only the selection changes.",
+        "fr": "Avec votre compte Gemini, Nano Banana Pro peut redessiner dix zones en une seule génération. Vous économisez des crédits et le rendu peut rester très proche de celui obtenu zone par zone. Seule la sélection change."
+      },
+      "where": {
+        "en": "Desktop · Edit → One Generation (Alt+Shift+G)",
+        "fr": "Sur ordinateur · Édition (Alt+Maj+G)"
+      },
+      "demo": "one-generation.mp4",
+      "poster": "one-generation.webp",
+      "covers": [
+        "d4bbe74895b1"
+      ]
+    },
+    {
+      "id": "moji-selection",
+      "at": "2026-12-14T12:35:37+01:00",
+      "icon": "heal",
+      "title": {
+        "en": "Detect text in a selection",
+        "fr": "Détection dans la sélection"
+      },
+      "text": {
+        "en": "Draw around a single panel or sound effect with the Lasso, then click Detect Text. Moji ignores everything outside the selection, including any parts you cut out.",
+        "fr": "Entourez une case ou un SFX au lasso, puis cliquez sur Détecter le texte. Moji ignore le reste de la page, y compris les zones que vous avez retirées de la sélection."
+      },
+      "where": {
+        "en": "Lasso → Detect Text",
+        "fr": "Lasso → Détecter le texte"
+      },
+      "demo": "moji-selection.mp4",
+      "poster": "moji-selection.webp",
+      "covers": [
+        "6dd5bc4c8061"
+      ]
     },
     {
       "id": "vertical-text",
@@ -219,6 +266,15 @@
     }
   ],
   "notes": [
+    {
+      "id": "x-gemini-once-settings",
+      "at": "2026-12-14T12:35:37+01:00",
+      "kind": "feat",
+      "text": "One Generation is on by default with the Gemini app. Pages with only plain backgrounds use no credits. You can edit the prompt in Settings → Generative Fill",
+      "lang": {
+        "fr": "Avec l’application Gemini, le mode « Une seule génération par page » est activé par défaut. Si tous les fonds à nettoyer sont unis, aucun crédit n’est utilisé. Le prompt se modifie dans Paramètres → Remplissage génératif"
+      }
+    },
     {
       "id": "x-type-units",
       "at": "2026-11-25T11:00:00+01:00",
