@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = (name) => fs.readFileSync(path.join(__dirname, "../web", name + ".js"), "utf8");
 
 const worker = vm.createContext({ self: {}, importScripts() {} });
-vm.runInContext(source("textmask-worker") + "\nthis.api = { paint, blocksOf, tiles, mergeBlocks };", worker);
+vm.runInContext(source("textmask-worker") + "\nthis.api = { paint, blocksOf, tiles, mergeBlocks, pageSpan, screened };", worker);
 const { blocksOf, tiles, mergeBlocks } = worker.api;
 // The model's output, as the worker draws it
 const paint = (mask, width, tile, boxes, proto, confidence, blocks) => worker.api.paint(mask, width, tile, blocksOf(boxes, proto, confidence, blocks ? 4 : 1, tile.inputW, tile.inputH), blocks);
@@ -44,7 +44,88 @@ assert.deepEqual(Array.from(boxes4, b => [b.left, b.top, b.right, b.bottom, b.ty
 const whole = { ...boxes4[0], top: 80, bottom: 115, clipped: false };
 const fragment = { ...whole, tile: {}, type: 1, top: 105, score: .99, clipped: true };
 assert.deepEqual(Array.from(mergeBlocks([fragment, whole, boxes4[1]]), b => b.type), [0,3]);
+// Two different frames around the same lettering, even across categories.
+// Matching rectangles alone cannot tell these from neighbouring letters.
+const wide = { tile, type: 0, score: .95, left: 10, top: 20, right: 20, bottom: 30, mask: new Uint8Array(100) };
+const tight = { ...wide, type: 2, score: .7, left: 12, top: 23, right: 17, bottom: 27, mask: new Uint8Array(20) };
+assert.equal(mergeBlocks([tight, wide]).length, 2);
+tight.mask.fill(1);
+for (let y = 3; y < 7; y++) wide.mask.fill(1, y * 10 + 2, y * 10 + 7);
+assert.deepEqual(Array.from(mergeBlocks([tight, wide]), b => b.type), [0]);
+assert.equal(mergeBlocks([{ ...tight, type: 0 }, wide]).length, 1);
+wide.mask.fill(0).fill(1, 0, 20);
+assert.equal(mergeBlocks([tight, wide]).length, 2);
 assert.ok([...tiles(1400, 9800, 2048)].every(t => t.height <= 2048));
+
+// The same manga page at different resolutions, including the former 2048 px cut.
+// A long strip still needs overlapping crops in either orientation.
+const regions = (w, h) => [...tiles(w, h, worker.api.pageSpan(w, h))];
+for (const [w, h] of [[1406, 2000], [1440, 2049], [2812, 4000], [6000, 4218]]) {
+  assert.equal(regions(w, h).length, 1);
+}
+for (const [w, h] of [[2400, 15000], [15000, 2400]]) {
+  const axis = w > h ? "x" : "y", size = w > h ? "width" : "height";
+  const parts = regions(w, h);
+  assert.ok(parts.length > 1);
+  assert.equal(parts[0][axis], 0);
+  assert.equal(parts.at(-1)[axis] + parts.at(-1)[size], 15000);
+  for (let i = 1; i < parts.length; i++) assert.ok(parts[i][axis] < parts[i - 1][axis] + parts[i - 1][size]);
+}
+
+// A grey fill alone isn't a screen. Sample only the current strip, including its offset.
+const stripe = { x: 0, y: 1300, width: 80, height: 1300 };
+const paper = new Uint8ClampedArray(80 * 2600 * 4).fill(180);
+assert.equal(worker.api.screened(paper, 80, stripe), false);
+for (let i = paper.length / 2; i < paper.length; i += 4) {
+  paper[i] = paper[i + 1] = paper[i + 2] = i % 8 ? 155 : 205;
+  paper[i + 3] = 255;
+}
+assert.equal(worker.api.screened(paper, 80, stripe), true);
+assert.equal(worker.api.screened(paper, 80, { ...stripe, y: 0 }), false);
+assert.equal(worker.api.screened(paper, 80, { ...stripe, height: 900 }), false);
+
+// An enhanced pass can split a bubble and give it a higher score. Keep the
+// original mask and type, but accept a previously missed neighbouring line.
+const detail = { detail: true };
+const splitLine = { ...whole, tile: detail, type: 2, score: .99, bottom: 93 };
+const adjacent = { ...splitLine, left: whole.right, right: whole.right + 4 };
+const combined = mergeBlocks([splitLine, adjacent, whole]);
+assert.deepEqual(Array.from(combined, b => b.type), [0, 2]);
+assert.equal(combined[0].mask, whole.mask);
+assert.equal(combined[1].left, whole.right);
+
+// The same worker sends both sizes. A quota error on the extra view must
+// preserve the first detection, while a failed primary request still propagates.
+async function checkExtraPass() {
+  const calls = [];
+  class Canvas {
+    constructor(width, height) { this.width = width; this.height = height; }
+    async convertToBlob() { return this; }
+    getContext() {
+      return {
+        canvas: this, filter: "none", fillRect() {}, drawImage() {}, putImageData() {},
+        getImageData: () => ({ data: new Uint8ClampedArray(this.width * this.height * 4) }),
+      };
+    }
+  }
+  const online = vm.createContext({ self: { name: "typer-online" }, importScripts() {},
+    ImageData: class {}, OffscreenCanvas: Canvas, performance, AbortSignal, atob });
+  vm.runInContext(source("textmask-worker") + "\nthis.run = run;", online);
+  online.fetch = async (_, { body: canvas }) => {
+    calls.push(canvas.height);
+    if (calls.length > 1) return { status: 429, headers: { get: () => "60" }, json: async () => ({ detail: "quota" }) };
+    const blocks = [{ left: 16, top: 100, right: 48, bottom: 200, type: 0, score: .9, x: 0, y: 0, w: 1, h: 1, cells: "AAE=" }];
+    return { ok: true, json: async () => ({ blocks }) };
+  };
+  const data = new Uint8ClampedArray(800 * 1300 * 4);
+  for (let i = 0; i < data.length; i += 4) data.fill(i % 8 ? 155 : 205, i, i + 4);
+  const page = { data, width: 800, height: 1300, confidence: .35 };
+  const result = await online.run(page);
+  assert.deepEqual(calls, [1280, 864]);
+  assert.equal(result.blocks.length, 1);
+  assert.equal(result.blocks[0].top, Math.round(100 * 1300 / 1280));
+  await assert.rejects(online.run(page), /quota/);
+}
 
 async function checkChoice() {
   let prefs = '{"confidence":0.4}';
@@ -166,7 +247,7 @@ async function checkOnline() {
   assert.ok(!api.suggestsOnline({ device: "webgpu" }, "typer") && !api.suggestsOnline({ device: "wasm" }, "typer-online"));
   assert.ok(api.suggestsOnline({ device: "wasm" }, "typer") && !api.suggestsOnline({ device: "wasm" }, "typer"));
 }
-Promise.all([checkChoice(), checkOnline()]).then(() => console.log("Local text detection checks passed."));
+Promise.all([checkChoice(), checkOnline(), checkExtraPass()]).then(() => console.log("Local text detection checks passed."));
 
 // Optional integration check with the same headless Chrome as the demos.
 // node scripts/test-textmask-local.js --ui

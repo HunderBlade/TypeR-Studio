@@ -51,13 +51,42 @@ const boxesOf = ({ data, dims }, confidence, classes = 1) => {
 const mergeBlocks = (blocks) => {
   const kept = [];
   const area = (b) => (b.right - b.left) * (b.bottom - b.top);
-  for (const b of blocks.sort((a, b) => a.clipped - b.clipped || b.score - a.score)) {
+  // The same letters can get very different boxes. Compare the actual ink in
+  // page coordinates, counting each mask only when its box overlaps another.
+  const counts = new WeakMap();
+  const ink = (mask) => {
+    if (!counts.has(mask)) {
+      let n = 0;
+      for (let i = 0; i < mask.length; i++) n += mask[i];
+      counts.set(mask, n);
+    }
+    return counts.get(mask);
+  };
+  const sameLetters = (a, b, w, h) => {
+    const na = ink(a.mask), nb = ink(b.mask);
+    if (Math.min(na, nb, w * h) <= 0.8 * Math.max(na, nb)) return false;
+    const x = Math.max(a.left, b.left), y = Math.max(a.top, b.top);
+    const aw = a.right - a.left, bw = b.right - b.left;
+    let common = 0;
+    for (let j = 0; j < h; j++) {
+      const ai = (y + j - a.top) * aw + x - a.left;
+      const bi = (y + j - b.top) * bw + x - b.left;
+      for (let i = 0; i < w; i++) common += a.mask[ai + i] & b.mask[bi + i];
+    }
+    return common > 0.8 * (na + nb - common);
+  };
+  const priority = (b) => (b.clipped ? 2 : 0) + (b.tile.detail ? 1 : 0);
+  for (const b of blocks.sort((a, b) => priority(a) - priority(b) || b.score - a.score)) {
     const duplicate = kept.some((a) => {
       const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (w <= 0 || h <= 0) return false;
+      if (sameLetters(a, b, w, h)) return true;
       const overlap = w * h;
-      if (a.tile === b.tile) return a.type !== b.type && overlap > 0.55 * (area(a) + area(b) - overlap);
+      if (a.tile === b.tile && !b.tile.detail) return a.type !== b.type && overlap > 0.55 * (area(a) + area(b) - overlap);
+      // A second reading can split a line or group several lines. Keep the original
+      // classification and fine mask where we already have a complete detection.
+      if (b.tile.detail && !a.clipped && overlap > 0.6 * Math.min(area(a), area(b))) return true;
       return overlap > 0.5 * (area(a) + area(b) - overlap) || (b.clipped && overlap > 0.75 * area(b));
     });
     if (!duplicate) kept.push(b);
@@ -164,26 +193,103 @@ function* tiles(width, height, limit = Infinity) {
   }
 }
 
-const run = async ({ data, width, height, confidence, api, install }) => {
+// Keep a normal page in one piece at any scan resolution. A fixed pixel cutoff
+// used to feed two almost identical crops to Moji just above 2048 px.
+const pageSpan = (width, height) => Math.max(2048, Math.round(1.5 * Math.min(width, height)));
+
+// A widespread grey screen can hide light lettering. Sample 8x8 patches on a
+// fixed grid: look for texture with a recurring mean tone, ignoring flat fills,
+// hard black/white edges and colour. No full-size copy or scan of the page.
+const screened = (data, stride, { x, y, width, height }) => {
+  if (Math.max(width, height) <= SIZE || Math.min(width, height) < 32) return false;
+  // Ignore the outer tenth on each side: decorative borders can be screened too.
+  const at = (index, size) => Math.floor((0.1 + (index + 0.5) * 0.8 / 32) * (size - 8));
+  const bins = new Uint16Array(32);
+  for (let j = 0; j < 32; j++) {
+    const top = y + at(j, height);
+    for (let i = 0; i < 32; i++) {
+      const left = x + at(i, width);
+      let r = 0, g = 0, b = 0, squares = 0;
+      for (let row = 0; row < 8; row++) {
+        let p = ((top + row) * stride + left) * 4;
+        for (let col = 0; col < 8; col++, p += 4) {
+          r += data[p]; g += data[p + 1]; b += data[p + 2];
+          squares += data[p + 1] ** 2;
+        }
+      }
+      const mean = g / 64, variance = squares / 64 - mean * mean;
+      if (mean < 50 || mean > 215 || variance < 6 ** 2 || variance > 70 ** 2 || Math.max(r, g, b) - Math.min(r, g, b) >= 10 * 64) continue;
+      const bin = Math.floor(mean / 8);
+      // An eighth of the samples within a 16-level band.
+      if (++bins[bin] + Math.max(bins[bin - 1], bins[bin + 1]) >= 128) return true;
+    }
+  }
+  return false;
+};
+
+// Suppress the dots before comparing each stroke with its local background.
+// Both dark and light letters become dark on the model's second input only.
+const localContrast = (ctx, width, height) => {
+  const bg = new OffscreenCanvas(width, height).getContext("2d");
+  bg.filter = "blur(10px)";
+  bg.drawImage(ctx.canvas, 0, 0);
+  const base = bg.getImageData(0, 0, width, height).data;
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const ink = pixels.data;
+  for (let i = 0; i < ink.length; i += 4) {
+    const delta = (base[i] - ink[i]) + 2 * (base[i + 1] - ink[i + 1]) + (base[i + 2] - ink[i + 2]);
+    ink[i] = ink[i + 1] = ink[i + 2] = 215 - 6 * Math.abs(delta / 4);
+  }
+  ctx.putImageData(pixels, 0, 0);
+};
+
+function* inputs(data, width, height, moji, referenceSize) {
+  const page = new ImageData(data, width, height);
+  for (const region of tiles(width, height, moji ? pageSpan(width, height) : Infinity)) {
+    const source = new OffscreenCanvas(region.width, region.height);
+    source.getContext("2d").putImageData(page, -region.x, -region.y);
+    const extra = moji && screened(data, width, region);
+    for (const detail of extra ? [false, true] : [false]) {
+      // A small crop should keep the lettering near its scale on the original
+      // page. Give it context with white padding instead of magnifying it.
+      const fit = (detail ? 864 : SIZE) / Math.max(region.width, region.height);
+      const scale = referenceSize ? Math.min(fit, 1, 1.45 * SIZE / referenceSize) : fit;
+      const w = Math.max(1, Math.round(region.width * scale)), h = Math.max(1, Math.round(region.height * scale));
+      const minimum = referenceSize ? 512 : 0;
+      const inputW = Math.max(minimum, Math.ceil(w / 32) * 32), inputH = Math.max(minimum, Math.ceil(h / 32) * 32);
+      const padX = Math.floor((inputW - w) / 2), padY = Math.floor((inputH - h) / 2);
+      const ctx = new OffscreenCanvas(inputW, inputH).getContext("2d");
+      if (detail && !("filter" in ctx)) continue;
+      ctx.fillStyle = referenceSize ? "#fff" : "#727272";
+      ctx.fillRect(0, 0, inputW, inputH);
+      if (detail) ctx.filter = "blur(1px)";
+      ctx.drawImage(source, padX, padY, w, h);
+      if (detail) localContrast(ctx, inputW, inputH);
+      const tile = { ...region, detail, inputW, inputH, padX, padY, sx: w / region.width, sy: h / region.height };
+      yield { tile, ctx };
+    }
+  }
+}
+
+const run = async ({ data, width, height, confidence, api, install, referenceSize }) => {
   let { ort, session, device } = ONLINE ? { device: "online" } : await load();
   const started = performance.now();
   const blocks = MODEL === TYPER ? [] : null;
   const mask = blocks ? null : new Uint8Array(width * height);
   let count = 0;
-  for (const tile of tiles(width, height, blocks ? 2048 : Infinity)) {
-    const scale = SIZE / Math.max(tile.width, tile.height);
-    const w = Math.max(1, Math.round(tile.width * scale)), h = Math.max(1, Math.round(tile.height * scale));
-    const inputW = Math.ceil(w / 32) * 32, inputH = Math.ceil(h / 32) * 32;
-    const padX = Math.floor((inputW - w) / 2), padY = Math.floor((inputH - h) / 2);
-    const source = new OffscreenCanvas(tile.width, tile.height);
-    source.getContext("2d").putImageData(new ImageData(data, width, height), -tile.x, -tile.y);
-    const ctx = new OffscreenCanvas(inputW, inputH).getContext("2d");
-    ctx.fillStyle = "#727272";
-    ctx.fillRect(0, 0, inputW, inputH);
-    ctx.drawImage(source, padX, padY, w, h);
-    Object.assign(tile, { inputW, inputH, padX, padY, sx: w / tile.width, sy: h / tile.height });
+  for (const { tile, ctx } of inputs(data, width, height, !!blocks, referenceSize)) {
+    const { inputW, inputH } = tile;
     if (ONLINE) {
-      count += paint(null, width, tile, await ask(ctx.canvas, { api, install, confidence }), blocks);
+      // A quota reached on the optional pass must not discard a successful first
+      // reading or force the user to download the local model.
+      let found;
+      try {
+        found = await ask(ctx.canvas, { api, install, confidence });
+      } catch (error) {
+        if (tile.detail && (error.kind === "network" || error.kind === "quota")) continue;
+        throw error;
+      }
+      count += paint(null, width, tile, found, blocks);
       continue;
     }
     const rgba = ctx.getImageData(0, 0, inputW, inputH).data;
