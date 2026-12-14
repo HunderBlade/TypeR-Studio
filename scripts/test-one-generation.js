@@ -9,6 +9,7 @@ async function main() {
   try {
     await page.addInitScript(() => {
       if (window !== window.top) return;
+      localStorage.setItem("typer.web.textmask", JSON.stringify({ chosen: true, engine: "typer" }));
       localStorage.setItem("typer.web.generative", JSON.stringify({ service: "gemini", matchTones: false }));
       window.requests = [];
       window.bytes = async (canvas) => new Uint8Array(await (await new Promise(resolve => canvas.toBlob(resolve))).arrayBuffer());

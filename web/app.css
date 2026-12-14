@@ -511,6 +511,15 @@ input[type="range"]:disabled::-moz-range-thumb { background: var(--muted); }
 .ctxbar__model:hover { background: var(--ui-3); }
 .ctxbar__model svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ctxbar__model svg:last-child { width: 11px; height: 11px; color: var(--muted); }
+.ctxbar__settings { padding: 0 5px; }
+.ctxbar__settings svg:last-child { width: 14px; height: 14px; }
+.engine-choice { display: grid; gap: 8px; }
+.modal__body .engine-choice label { grid-template-columns: auto 1fr; gap: 3px 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.modal__body .engine-choice label:hover { border-color: var(--muted); }
+.modal__body .engine-choice label:has(:checked) { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.modal__body .engine-choice input { width: auto; height: auto; margin: 0; }
+.engine-choice small { grid-column: 2; }
+.engine-choice small, .engine-choice p { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .menu__heading { padding: 5px 14px 3px; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .ctxbar__state { min-width: 92px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ctxbar__hide svg { width: 12px; height: 12px; }
@@ -560,6 +569,8 @@ input[type="range"]:disabled::-moz-range-thumb { background: var(--muted); }
 .text-types { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .text-types label, .modal__body .text-types label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; min-height: 24px; }
 .text-types input { margin: 0; }
+.text-types strong { margin-inline-end: 4px; }
+.modal__body .text-types strong { flex-basis: 100%; }
 .text-types [data-kind="0"], .text-block[data-kind="0"] { --kind: #1762c0; }
 .text-types [data-kind="1"], .text-block[data-kind="1"] { --kind: #09744e; }
 .text-types [data-kind="2"], .text-block[data-kind="2"] { --kind: #ba2547; }

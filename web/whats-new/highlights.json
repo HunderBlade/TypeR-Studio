@@ -1,6 +1,26 @@
 {
   "highlights": [
     {
+      "id": "moji",
+      "at": "2026-12-13T17:00:00+01:00",
+      "icon": "text",
+      "title": {
+        "en": "Moji, TypeR’s own text detection",
+        "fr": "Moji, la détection de texte de TypeR"
+      },
+      "text": {
+        "en": "Moji finds every text on the page and sorts it: bubbles, outside bubbles, SFX, text on objects. Untick what you want to keep, click a block to correct it, then Remove Text. It works on your device, or online for free when it’s too slow.",
+        "fr": "Moji trouve tous les textes de la page et les trie : bulles, hors-bulle, SFX, texte incrusté. Décochez ce que vous voulez garder, cliquez sur un bloc pour le corriger, puis Effacer le texte. Il fonctionne sur votre appareil, ou en ligne gratuitement quand c’est trop lent."
+      },
+      "where": {
+        "en": "Detect Text, under the page, or Select → Text",
+        "fr": "Détecter le texte, sous la page, ou Sélection → Texte"
+      },
+      "demo": "moji.mp4",
+      "poster": "moji.webp",
+      "covers": ["ca81a336c151", "496ca02e3762"]
+    },
+    {
       "id": "vertical-text",
       "at": "2026-11-27T06:19:23+01:00",
       "icon": "text",

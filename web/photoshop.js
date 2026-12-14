@@ -16814,6 +16814,14 @@
     },
     // Detect Text and Remove Text (textmask.js): a selection as one byte a pixel over the whole
     // page (1 inside), and back; a selection made from a mask without putting it on the page
+    selectionScope(selection) {
+      const doc = app.doc;
+      const box = selectionBox(doc, selection);
+      const { left, top, right, bottom } = box;
+      if (left >= right || top >= bottom) return null;
+      const mask = selection.mask ? boxMaskOf(doc, selection, box) : null;
+      return { left, top, width: right - left, height: bottom - top, mask };
+    },
     selectionFullMask(selection, of) {
       const doc = of || app.doc;
       return doc && selection ? fullMaskOf(doc, selection) : null;

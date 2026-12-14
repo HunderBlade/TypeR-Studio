@@ -1,25 +1,31 @@
 // Detect Text and Remove Text: the page, without its texts, goes to a text detection model
-// (TypeR or SafInk on this device, or SafInk via Temizle), which answers with where the letters are. That becomes a selection;
+// (Moji, TypeR's own, or SafInk on this device, Moji on TypeR's server, or SafInk via Temizle), which answers with where the letters are. That becomes a selection;
 // Remove Text then splits it into its areas, paints those on a plain background (one colour or a
 // smooth shading) back itself and has Generative Fill redraw only those over the art (app.js does
 // the asking and the showing).
 //
 // No key: each install gets its own anonymous token from the service (/v1/device), so each
-// person has their own limit. On for everyone: `typer.web.textmask` in localStorage can hold
+// person has their own limit. The engine is asked once, before the first detection (`chosen`).
+// On for everyone: `typer.web.textmask` in localStorage can hold
 // { on: false } to hide it on a device, and { confidence } (0.05 to 0.95, lower catches more). For
-// tests, { url } sends the pages through a relay instead (scripts/text-mask-proxy.js).
+// tests, { url } sends the pages through a relay instead (scripts/text-mask-proxy.js), and
+// { typerUrl } asks another TypeR server (detect-server/).
 (function () {
   "use strict";
 
   const STORE = "typer.web.textmask";
   const STORE_DEVICE = "typer.web.textmask.device";
+  const STORE_INSTALL = "typer.web.textmask.install";
   const API = "https://temizle.saficizgi.com";
+  const TYPER_API = "https://detect.hayasaku.fr";
   // The service takes up to 15 MB a page
   const MAX_BYTES = 14.5e6;
   const DEFAULT_CONFIDENCE = 0.2;
   const TYPER_CONFIDENCE = 0.35;
 
-  const engines = ["typer", "safink", "online"];
+  const engines = ["typer", "typer-online", "safink", "online"];
+  // Those that sort the text by type
+  const typed = (engine) => engine === "typer" || engine === "typer-online";
   const session = {};
   const load = () => {
     let saved = {};
@@ -33,7 +39,7 @@
     const types = [true, true, true, false].map((fallback, i) => typeof saved.types?.[i] === "boolean" ? saved.types[i] : fallback);
     const url = typeof saved.url === "string" && /^https?:\/\//.test(saved.url.trim()) ? saved.url.trim().replace(/\/+$/, "") : "";
     const confidence = Number.isFinite(saved.confidence) ? Math.min(0.95, Math.max(0.05, saved.confidence)) : DEFAULT_CONFIDENCE;
-    return { engine, types, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, confidence: engine === "typer" ? TYPER_CONFIDENCE : confidence };
+    return { engine, chosen: saved.chosen === true, types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
   };
   const enabled = () => load().on;
 
@@ -170,7 +176,7 @@
           if (progress) progress(data.progress);
           return;
         }
-        if (data.error) return fail(new TextMaskError(data.kind || "local", data.error));
+        if (data.error) return fail(new TextMaskError(data.kind || "local", data.error, data.retry));
         finish();
         idleTimer = setTimeout(release, 60000);
         resolve(data);
@@ -178,7 +184,8 @@
       // The editor keeps its own pixels for selection refinement.
       try {
         const data = new Uint8ClampedArray(page.data);
-        worker.postMessage({ data, width: page.width, height: page.height, confidence }, [data.buffer]);
+        const online = engine === "typer-online" ? { api: load().typerUrl, install: installId() } : {};
+        worker.postMessage({ data, width: page.width, height: page.height, referenceSize: page.referenceSize, confidence, ...online }, [data.buffer]);
       } catch (error) {
         fail(error);
       }
@@ -187,18 +194,93 @@
     return job;
   };
 
-  const detect = async (page, { signal, confidence, engine = load().engine, progress, grow = 0 } = {}) => {
+  // Who asks, for the server's limits: a number drawn once, which says nothing else
+  let install = "";
+  const installId = () => {
+    try {
+      install = install || window.localStorage.getItem(STORE_INSTALL) || newInstall();
+      window.localStorage.setItem(STORE_INSTALL, install);
+    } catch (error) {
+      install = install || newInstall();
+    }
+    return install;
+  };
+  // On TypeR's server, or on this device when it refuses or can't be reached: then for a minute
+  // at least, so a chapter doesn't go back and forth between the two.
+  let onlineAgain = 0;
+  const detectOnline = async (page, confidence, signal, progress) => {
+    let fellBack = false;
+    if (Date.now() >= onlineAgain) {
+      try {
+        return await detectLocal(page, "typer-online", confidence, signal, progress);
+      } catch (error) {
+        if (signal && signal.aborted) throw error;
+        console.warn("TypeR web: the online text detection didn't answer, this device does it", error);
+        onlineAgain = Date.now() + Math.max(60, error.retry || 0) * 1000;
+        fellBack = true;
+      }
+    }
+    return { ...await detectLocal(page, "typer", confidence, signal, progress), fellBack };
+  };
+
+  // Only this crop can reach a worker or a remote encoder. Keep the original
+  // selection separately so history never needs to hold on to the RGBA copy.
+  const cropPage = (page, { left, top, width, height, mask }) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      const start = ((top + y) * page.width + left) * 4;
+      data.set(page.data.subarray(start, start + width * 4), y * width * 4);
+    }
+    if (mask) {
+      for (let i = 0; i < mask.length; i++) if (!mask[i]) data.fill(255, i * 4, i * 4 + 4);
+    }
+    const referenceSize = Math.min(Math.max(page.width, page.height), Math.round(1.45 * Math.min(page.width, page.height)));
+    return { data, width, height, referenceSize };
+  };
+
+  // Masks are local to the crop, or to a block within it. Clip before growth
+  // so a letter in a hole cannot seed a selection just outside that hole.
+  const clip = (mask, scope, x = 0, y = 0, stride = scope?.width) => {
+    if (scope?.mask) {
+      for (let row = 0; row * stride < mask.length; row++) {
+        const offset = (y + row) * scope.width + x;
+        for (let i = 0; i < stride; i++) mask[row * stride + i] &= scope.mask[offset + i];
+      }
+    }
+    return mask;
+  };
+  const pageMask = (page, local, { left, top, width, height }) => {
+    const full = new Uint8Array(page.width * page.height);
+    for (let y = 0; y < height; y++) full.set(local.subarray(y * width, (y + 1) * width), (y + top) * page.width + left);
+    return full;
+  };
+
+  const detect = async (original, { signal, confidence, engine = load().engine, progress, grow = 0, link, scope } = {}) => {
+    const page = scope ? cropPage(original, scope) : original;
     const config = load();
-    const wanted = engine === "typer" ? TYPER_CONFIDENCE : Number.isFinite(confidence) ? confidence : config.confidence;
-    const result = engine === "online" ? await detectRemote(page, config, wanted, signal) : await detectLocal(page, engine, wanted, signal, progress);
+    const wanted = typed(engine) ? TYPER_CONFIDENCE : Number.isFinite(confidence) ? confidence : config.confidence;
+    const result = engine === "online" ? await detectRemote(page, config, wanted, signal)
+      : await (engine === "typer-online" ? detectOnline(page, wanted, signal, progress) : detectLocal(page, engine, wanted, signal, progress));
     if (result.blocks) {
-      result.blocks = prepareBlocks(page, result.blocks, grow);
+      result.blocks = prepareBlocks(page, result.blocks, grow, scope);
+      if (scope) result.count = result.blocks.length;
       return result;
     }
+    clip(result.mask, scope);
     try {
       ellipses(result.mask, page.data, page.width, page.height);
     } catch (error) {
       console.warn("TypeR web: the dots of the page could not be looked for", error);
+    }
+    if (scope) {
+      // Split and measure the cropped pixels before returning to document coordinates.
+      const { width, height } = page;
+      const core = clip(result.mask, scope);
+      const grown = clip(dilate(core, width, height, grow), scope);
+      const areas = areasOf(grown, page.data, width, height, link, grow);
+      result.summary = { count: areas.length, plain: areas.filter((area) => area.plain).length };
+      result.grown = pageMask(original, grown, scope);
+      result.mask = pageMask(original, core, scope);
     }
     return result;
   };
@@ -385,7 +467,18 @@
   /* ------------------------------ the mask's areas ------------------------------ */
 
   // `mask` grown by `r` pixels each way (a square), one byte a pixel
-  const dilate = (mask, w, h, r) => {
+  const dilate = (mask, w, h, r, scope) => {
+    // One Generation adds a margin after detection, also when toggled later.
+    // Keep that margin inside the original selection, including its holes.
+    if (scope) {
+      const { left, top, width, height } = scope;
+      const local = new Uint8Array(width * height);
+      for (let y = 0; y < height; y++) {
+        const start = (top + y) * w + left;
+        local.set(mask.subarray(start, start + width), y * width);
+      }
+      return pageMask({ width: w, height: h }, clip(dilate(local, width, height, r), scope), scope);
+    }
     if (r <= 0) return mask.slice();
     const across = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
@@ -472,18 +565,28 @@
   };
 
   // Keep the grown masks cropped, including their fringe beyond the box.
-  const prepareBlocks = (page, blocks, grow) => blocks.map((box) => {
+  const prepareBlocks = (page, blocks, grow, scope) => blocks.map((box) => {
     const x = Math.max(0, box.left - grow), y = Math.max(0, box.top - grow);
     const w = Math.min(page.width, box.right + grow) - x, h = Math.min(page.height, box.bottom + grow) - y;
-    const letters = letterMask(page, box);
-    if (!grow) return { ...box, x, y, w, h, mask: letters };
-    const mask = new Uint8Array(w * h);
     const stride = box.right - box.left;
-    for (let j = 0; j < box.bottom - box.top; j++) {
-      mask.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
+    // A bubble's fallback on a white background can fill the whole box. Reject
+    // predictions whose only strokes were in a hole before that refinement.
+    if (scope?.mask && box.mask?.includes(1) && !clip(box.mask, scope, box.left, box.top, stride).includes(1)) return null;
+    const letters = clip(letterMask(page, box), scope, box.left, box.top, stride);
+    if (scope && !letters.includes(1)) return null;
+    let mask = letters;
+    if (grow) {
+      const core = new Uint8Array(w * h);
+      for (let j = 0; j < box.bottom - box.top; j++) {
+        core.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
+      }
+      mask = clip(dilate(core, w, h, grow), scope, x, y, w);
     }
-    return { ...box, x, y, w, h, mask: dilate(mask, w, h, grow) };
-  });
+    // Store both the clickable box and the clipped mask in page coordinates.
+    const dx = scope?.left || 0, dy = scope?.top || 0;
+    return { ...box, left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy,
+      x: x + dx, y: y + dy, w, h, mask };
+  }).filter(Boolean);
   const correctBlock = (blocks, block, type) => type < 0
     ? blocks.filter((b) => b !== block)
     : blocks.map((b) => b === block ? { ...b, type } : b);
@@ -1491,11 +1594,18 @@
   };
   const setEngine = (engine) => {
     if (!engines.includes(engine)) return;
-    save({ engine });
+    save({ engine, chosen: true });
+    onlineAgain = 0;
     clearTimeout(healthTimer);
     if (engine === "online" && watching) checkHealth();
   };
   const setTypes = (types) => save({ types: types.slice() });
+  // True once, where the model runs without a graphics card: the server is faster
+  const suggestsOnline = (found, engine) => {
+    if (engine !== "typer" || found.device !== "wasm" || load().suggested) return false;
+    save({ suggested: true });
+    return true;
+  };
 
-  window.TypeRTextMask = { API, load, setEngine, setTypes, correctBlock, combineBlocks, enabled, available, watch, detect, ellipses, dilate, split, textAreas, plainOf, areasOf, TextMaskError };
+  window.TypeRTextMask = { API, load, typed, setEngine, setTypes, suggestsOnline, correctBlock, combineBlocks, enabled, available, watch, detect, ellipses, dilate, split, textAreas, plainOf, areasOf, TextMaskError };
 })();
