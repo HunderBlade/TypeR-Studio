@@ -30,7 +30,9 @@ const run = async ({ image, mask }) => {
   const plane = SIZE * SIZE;
   const pixels = new Float32Array(plane * 3);
   const holes = new Float32Array(plane);
+  let grayscale = true;
   for (let i = 0; i < plane; i++) {
+    if (rgba[i * 4] !== rgba[i * 4 + 1] || rgba[i * 4] !== rgba[i * 4 + 2]) grayscale = false;
     pixels[i] = rgba[i * 4] / 255;
     pixels[plane + i] = rgba[i * 4 + 1] / 255;
     pixels[plane * 2 + i] = rgba[i * 4 + 2] / 255;
@@ -51,6 +53,11 @@ const run = async ({ image, mask }) => {
       out[i * 4] = Math.round(data[i] * 255);
       out[i * 4 + 1] = Math.round(data[plane + i] * 255);
       out[i * 4 + 2] = Math.round(data[plane * 2 + i] * 255);
+      // LaMa predicts the three channels independently, even on monochrome scans.
+      if (grayscale) {
+        const p = i * 4;
+        out[p] = out[p + 1] = out[p + 2] = Math.round(0.299 * out[p] + 0.587 * out[p + 1] + 0.114 * out[p + 2]);
+      }
     } else {
       out[i * 4] = rgba[i * 4];
       out[i * 4 + 1] = rgba[i * 4 + 1];
