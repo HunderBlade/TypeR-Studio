@@ -1,0 +1,85 @@
+TypeR Studio | Rebuilding the font index for each new face slows startup
+
+On Windows with 3,093 system font faces, registering fonts took 4.27 s.
+Reusing the loaded-font lookup for one batch cut that to 9.1 ms. Median
+time to onboarding fell from 7.734 s to 3.444 s, saving 4.29 s (55.5%).
+
+Tested against upstream 67f5365. The relevant change is 701f11e, which
+added support for PSD font names containing brackets or spaces.
+
+1. Why registration takes quadratic time
+
+   In web/fonts.js, addInstalled() calls sameFont(ps) to check whether a
+   newly listed face is already loaded under a different PSD name. That
+   lookup calls indexOf(). Each put() increments the registry version,
+   so the next lookup rebuilds the index over every face seen so far.
+
+   Starting with four built-in faces, registering 1,000 distinct new faces
+   causes 1,000 scans, visiting 4 + 5 + ... + 1,003 = 503,500 entries.
+   This work happens after queryLocalFonts() returns.
+
+2. How to reproduce on upstream 67f5365
+
+   In scripts/test-font-names.js, insert this block immediately after
+   the line "(async () => {" and before the first test section.
+
+  for (const n of [500, 1000, 2000]) {
+    const faces = Array.from({ length: n }, (_, i) => ({
+      system: 'Demo' + i + '-Regular', family: 'Demo ' + i,
+      full: 'Demo ' + i + ' Regular', style: 'Regular'
+    }));
+    const Fonts = computer(faces, true);
+    console.time(n + ' faces');
+    await Fonts.useInstalled();
+    console.timeEnd(n + ' faces');
+    if (Fonts.list().length !== n + 4) throw Error('Incomplete list');
+  }
+
+   Run node scripts/test-font-names.js from the repository root.
+   Doubling the number of faces roughly quadruples registration time.
+   For a deterministic check, count iterations of fonts.values() inside
+   indexOf() during useInstalled(). Exclude the later list() call.
+
+3. Proposed fix in web/fonts.js
+
+   Reuse indexOf().ready inside one synchronous addInstalled() call.
+   Adding an unloaded face leaves the loaded faces and their order intact.
+   Pass the original insertion order to firstNamed() with the lookup maps
+   so it can break ties without calling indexOf() again.
+
+   Read the current font record before hiding a duplicate PSD alias.
+   If an existing loaded face gets corrected metadata, discard the lookup
+   before the next match. Keep normal registry version updates for other
+   readers. OS discovery stays unchanged and no cache survives the batch.
+
+4. Results
+
+   Synthetic faces      Upstream       With fix       Index entries visited
+   ----------------   -----------    -----------      ---------------------
+                500     145.06 ms        0.68 ms             126,750 to 4
+              1,000     623.38 ms        0.96 ms             503,500 to 4
+              2,000   2,249.01 ms        2.21 ms           2,007,000 to 4
+
+   Each timing is the median of five fresh registries after one warm-up.
+   Counts came from separate runs. The four visits cover the built-in
+   faces. All synthetic faces were registered. Batches that correct loaded
+   font metadata can require additional scans.
+
+   Windows desktop medians              Upstream        With fix
+   --------------------------------    -----------     -----------
+   Launch to onboarding                    7.734 s         3.444 s
+     OS font enumeration                2,099.6 ms      2,000.6 ms
+     Font registration                  4,265.1 ms          9.1 ms
+   Reload to editor ready                  4.579 s         0.338 s
+
+   Each build ran three fresh launches and three editor reloads on the
+   same machine with isolated profiles. All 12 runs returned the same
+   3,097 faces in the same order, including the four built-in faces.
+
+5. Regression coverage
+
+   The original code passed all 146 behavior checks and failed both new
+   scan limits at 1,000 and 2,000 faces. The proposed change passed all
+   148 checks, including PSD aliases, duplicate suppression and matching
+   after a metadata correction. Live font discovery and Reload Fonts also
+   passed. The regression checks use scan counts to avoid timing flakiness.
