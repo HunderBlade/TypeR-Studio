@@ -117,11 +117,11 @@
   let indexVersion = -1;
   const indexOf = () => {
     if (index && indexVersion === version) return index;
-    const ready = { ps: new Map(), loose: new Map(), name: new Map(), familyStyle: new Map(), family: new Map(), exact: new Map() };
-    const stored = { ps: new Map(), loose: new Map(), name: new Map(), familyStyle: new Map() };
-    // The computer's fonts, listed and not loaded yet
-    const listed = { ps: new Map(), loose: new Map(), name: new Map(), familyStyle: new Map() };
     const order = new Map();
+    const ready = { order, ps: new Map(), loose: new Map(), name: new Map(), familyStyle: new Map(), family: new Map(), exact: new Map() };
+    const stored = { order, ps: new Map(), loose: new Map(), name: new Map(), familyStyle: new Map() };
+    // The computer's fonts, listed and not loaded yet
+    const listed = { order, ps: new Map(), loose: new Map(), name: new Map(), familyStyle: new Map() };
     const add = (map, key, font) => {
       if (key && !map.has(key)) map.set(key, font);
     };
@@ -139,7 +139,7 @@
       const exact = `${font.family}\u0000${font.style}`;
       if (!ready.exact.has(exact)) ready.exact.set(exact, font);
     }
-    index = { ready, stored, listed, order };
+    index = { ready, stored, listed };
     indexVersion = version;
     return index;
   };
@@ -147,7 +147,7 @@
   const firstNamed = (maps, ps, family, style) => {
     const wanted = normalize(ps);
     const full = normalize(`${family || ""}${style || ""}`);
-    const { order } = indexOf();
+    const { order } = maps;
     let best = null;
     const consider = (font) => {
       if (font && (!best || order.get(font) < order.get(best))) best = font;
@@ -660,6 +660,8 @@
 
   // Only news is told: listing the same fonts again changes nothing
   const addInstalled = (entries, first) => {
+    // Listing an unloaded face cannot change the names or order of loaded faces.
+    let ready;
     let added = 0;
     entries.forEach((entry) => {
       const ps = entry.postscriptName;
@@ -671,13 +673,16 @@
         // computer gives it, and stays loaded
         if (known.source === "local" && entry.family && (known.family !== entry.family || known.style !== (entry.style || "Regular") || known.guessed)) {
           put(ps, Object.assign({}, known, { name: entry.fullName || known.name, family: entry.family, style: entry.style || "Regular", guessed: false }));
+          if (known.ready) ready = null; // Later aliases must see the corrected names.
           added++;
         }
         return;
       }
       // Loaded before the list was read, under the name a PSD gave it: the same font, which
       // the font list shows once, under its family
-      const loaded = sameFont(ps);
+      ready ||= indexOf().ready;
+      const match = firstNamed(ready, ps);
+      const loaded = match && fonts.get(match.postScriptName);
       if (loaded && loaded.guessed && loaded.source === "local") put(loaded.postScriptName, Object.assign({}, loaded, { listed: false }));
       put(ps, { name: entry.fullName || ps, postScriptName: ps, family: entry.family || ps, style: entry.style || "Regular", source: "local", css: cssNameOf(ps), weight: 400, italic: false, ready: false });
       added++;
