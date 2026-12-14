@@ -5207,9 +5207,8 @@
   const flowPairsOn = () => settings.flowPairs && settings.flowDirection !== "down";
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORE_SETTINGS)) || {};
-    // On a Mac a mouse can't be told from a trackpad, so "auto" isn't offered there
-    if (saved.wheel === "zoom" || (saved.wheel === "auto" && IS_MAC)) settings.wheel = "zoom";
-    else if (saved.wheel === "auto") settings.wheel = "auto";
+    // The old "auto" mode also zoomed with a mouse and scrolled with a trackpad.
+    if (saved.wheel === "zoom" || saved.wheel === "auto") settings.wheel = "zoom";
     if (PS.TEXT_LANGUAGES.some(([name]) => name === saved.language)) app.textDefaults.language = saved.language;
     if (saved.ligature === false) app.textDefaults.ligature = false;
     if (saved.hyphenate === true) app.textDefaults.hyphenate = true;
@@ -5847,7 +5846,7 @@
       },
       fields: [
         { id: "lang", label: T("Interface language"), value: lang, options: Object.keys(LANGUAGES).map((code) => [code, LANGUAGES[code]]) },
-        { id: "wheel", label: T("Navigation mode"), value: settings.wheel, options: [["pan", T("Like Photoshop")], ["zoom", T("Wheel zooms, wheel click moves")], ...(IS_MAC ? [] : [["auto", T("Mouse zooms, trackpad scrolls")]])], hint: (value) => (value === "zoom" ? T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers or pinch to zoom.") : value === "auto" ? T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.") : T("Alt + wheel: zoom · Ctrl + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl")) },
+        { id: "wheel", label: T("Navigation mode"), value: settings.wheel, options: [["pan", T("Like Photoshop")], ["zoom", T("Wheel zooms, wheel click moves")]], hint: (value) => (value === "zoom" ? T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.") : T("Alt + wheel: zoom · Ctrl + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl")) },
         { id: "wheelSpeed", label: T("Mouse wheel speed"), value: settings.wheelSpeed, options: [["verySlow", T("Very slow")], ["slow", T("Slow")], ["normal", T("Normal")], ["fast", T("Fast")]], hint: () => T("Mouse only.") },
         ...(Flow && !Shell.touch ? [
           { id: "workspace", label: T("Page display"), value: settings.workspace, options: [["solo", T("Solo mode")], ["flow", T("Flow mode")]], hint: (value) => T(value === "flow" ? "All chapter pages on one canvas; the script follows the page in view." : "One page per tab, like Photoshop.") },
@@ -11712,18 +11711,22 @@
   });
 
   // Browsers don't say what scrolled. Firefox counts a mouse's wheel in lines. Elsewhere a
-  // notch is a multiple of 120. On a Mac, Chrome can spread a notch over small whole numbers,
-  // just like a trackpad, so a fraction proves a mouse but its absence proves nothing.
+  // full notch is a multiple of 120. Check this only at the start of a gesture: a trackpad
+  // can also reach 40 px (120 legacy units) mid-swipe.
   const looksLikeMouse = (event) => {
     if (event.deltaMode) return true;
     // Shift turns a mouse's wheel sideways
     if (event.deltaX && !event.shiftKey) return false;
-    if (IS_MAC) return !Number.isInteger(event.deltaY || event.deltaX);
     const notch = event.wheelDeltaY || event.wheelDeltaX;
-    return Boolean(notch) && notch % 120 === 0;
+    if (notch && notch % 120 === 0) return true;
+    if (!IS_MAC) return false;
+    // Chrome can split a Mac wheel notch into smaller events. Two-finger scrolling
+    // normally reports whole pixels with three legacy units per pixel.
+    const delta = event.deltaY || event.deltaX;
+    return !Number.isInteger(delta) || (Boolean(notch) && notch !== -3 * delta);
   };
   // One movement stays what it started as, whatever its last small events look like
-  let wheelKind = { mouse: false, time: 0 };
+  let wheelKind = { mouse: false, time: -Infinity };
   const wheelIsMouse = (event) => {
     const now = event.timeStamp;
     if (now - wheelKind.time > 200) wheelKind.mouse = looksLikeMouse(event);
@@ -11736,53 +11739,113 @@
   // as the wheel with Ctrl, without the key being down. The rest depends on Settings.
   // What a turn of the wheel does in a way of using it: { zoom } (the power of e it divides the
   // zoom by) or { pan: [x, y] }. The setup assistant tries each way with it.
-  const wheelGesture = (event, way = settings.wheel) => {
+  const wheelGesture = (event, way, mouse, pinch) => {
     const command = event.metaKey || (event.ctrlKey && app.keys.ctrl);
     // A pinch comes in fractions, as a Mac's mouse does: Ctrl that no key is holding tells it,
     // whatever it looks like. Only a wheel counted in lines is sure to be a mouse.
-    if (event.ctrlKey && !command && !event.deltaMode) {
-      wheelKind = { mouse: false, time: event.timeStamp };
+    if (pinch) {
       return { zoom: Math.max(-50, Math.min(50, event.deltaY)) * 0.01 };
     }
-    const mouse = wheelIsMouse(event);
     const pixels = WHEEL_PIXELS[event.deltaMode];
     // A notch moves the same on every mouse, even those that report 4 pixels for it, and as far
     // as Settings' Mouse wheel speed says. A trackpad follows the fingers.
     const notch = (delta) => (mouse && delta ? Math.sign(delta) * Math.max(50, Math.min(120, Math.abs(delta))) * WHEEL_SPEEDS[settings.wheelSpeed] : delta);
     const x = notch(event.deltaX * pixels);
     const y = notch(event.deltaY * pixels);
-    const wheelZooms = way === "zoom";
-    // A notch spread over small events adds up to the same 120 as one whole notch
-    const zoom = () => ({ zoom: y * (mouse || wheelZooms ? 0.0015 : 0.003) });
+    const zoom = () => {
+      // macOS can split one wheel notch across many pixel events. Applying
+      // the 50 px scroll minimum to each fragment multiplies the zoom.
+      const distance = mouse && IS_MAC && event.deltaMode === 0
+        ? Math.max(-120, Math.min(120, event.deltaY)) * WHEEL_SPEEDS[settings.wheelSpeed]
+        : y;
+      return { zoom: distance * (mouse ? 0.0015 : 0.003) };
+    };
     const sideways = () => ({ pan: [-(y || x), 0] });
-    if (way !== "pan") {
+    // The navigation mode only changes the mouse. Fingers keep Photoshop's gestures.
+    if (mouse && way === "zoom") {
       if (command || event.ctrlKey) return zoom();
       if (event.altKey) return { pan: [0, -y] };
       if (event.shiftKey) return sideways();
-      if (wheelZooms || mouse) return zoom();
-      return { pan: [-x, -y] };
+      return zoom();
     }
     if (event.altKey) return zoom();
     if (command || event.ctrlKey || event.shiftKey) return sideways();
     return { pan: [-x, -y] };
+  };
+  // On the web a small vertical notch can look like one frame of a swipe.
+  // Hold at most two ambiguous frames so we never pan before deciding to zoom.
+  const navigationWheel = (apply) => {
+    const frameGap = 32;
+    let pending = null;
+    let last = -Infinity;
+    let lastWay;
+    let mouse = false;
+    let nativeMouse;
+    const finish = (isMouse) => {
+      const { events, doc, way, timer } = pending;
+      clearTimeout(timer);
+      pending = null;
+      mouse = isMouse;
+      if (doc === app.doc) {
+        for (const event of events) apply(wheelGesture(event, way, mouse, false), event);
+      }
+    };
+    return (event, way = settings.wheel) => {
+      event.preventDefault();
+      const elapsed = event.timeStamp - last;
+      const pinch = event.ctrlKey && !event.metaKey && !app.keys.ctrl && !event.deltaMode;
+      const horizontal = event.deltaX && !event.shiftKey;
+      const start = elapsed > 50 || elapsed < 0 || event.deltaMode || way !== lastWay;
+      last = pinch ? -Infinity : event.timeStamp;
+      lastWay = way;
+      // A full wheel step can follow a swipe immediately. At 40 px the legacy
+      // value of 120 is also consistent with the swipe, so keep its direction.
+      const notch = event.wheelDeltaY;
+      const wheelStep = nativeMouse == null && notch && notch % 120 === 0 && notch !== -3 * event.deltaY;
+      if (pending) {
+        // A wheel often repeats the exact same step. A swipe tends to change
+        // speed or direction. Keep the original deadline even on a second match.
+        if (start || elapsed > frameGap || pinch || wheelStep) finish(true);
+        else if (horizontal || event.deltaY !== pending.events[0].deltaY) finish(false);
+        else if (pending.events.length === 2) finish(true);
+        else {
+          pending.events.push(event);
+          return;
+        }
+      }
+      if (pinch || horizontal) mouse = false;
+      else if (start) {
+        // Ask once per gesture. AppKit knows whether this is a scroll gesture
+        // (including its inertia), even when a mouse sends the same pixel deltas.
+        nativeMouse = window.TypeRDesktop?.wheelSource?.();
+        mouse = nativeMouse ?? looksLikeMouse(event);
+        // One- and two-pixel ticks are common during slow swipes and inertia.
+        if (nativeMouse == null && !mouse && way === "zoom" && Math.abs(event.deltaY) >= 3) {
+          pending = { events: [event], doc: app.doc, way, timer: setTimeout(() => finish(true), frameGap) };
+          return;
+        }
+      } else if (wheelStep) mouse = true;
+      apply(wheelGesture(event, way, mouse, pinch), event);
+    };
   };
   // The stage's place on screen while the wheel turns. A turn of the wheel comes at every
   // frame, each after the status bar and the overlay were written: measured there, the stage
   // costs a layout each time. Measured a few times a second, and again when its size changes.
   let wheelRect = null;
   let wheelRectAt = 0;
-  ui.stage.addEventListener("wheel", (event) => {
+  const navigateStage = navigationWheel((move, event) => {
     if (!app.doc) return;
-    event.preventDefault();
     movingQuickly();
     if (!wheelRect || event.timeStamp - wheelRectAt > 250 || event.timeStamp < wheelRectAt) {
       wheelRect = ui.stage.getBoundingClientRect();
       wheelRectAt = event.timeStamp;
     }
     const rect = wheelRect;
-    const move = wheelGesture(event);
     if (move.pan) panBy(...move.pan);
     else zoomTo(view().zoom * Math.exp(-move.zoom), event.clientX - rect.left, event.clientY - rect.top);
+  });
+  ui.stage.addEventListener("wheel", (event) => {
+    if (app.doc) navigateStage(event);
   }, { passive: false });
 
   /* -------------------------------- typing -------------------------------- */
@@ -26102,7 +26165,7 @@
       DESKTOP,
       IN_APP,
       DISCORD,
-      wheelGesture,
+      navigationWheel,
       useInstalledFonts,
       fontsBox,
       keyNotKeptText,

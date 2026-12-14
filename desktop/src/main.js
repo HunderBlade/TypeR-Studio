@@ -1520,6 +1520,12 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => discord.stop());
 
 app.whenReady().then(() => {
+  if (isMac) {
+    const wheelSource = require("./scroll.node");
+    ipcMain.on("wheel-source", (event) => {
+      event.returnValue = fromEditor(event) ? wheelSource() : null;
+    });
+  }
   content.choose();
   protocol.handle(SCHEME, serve);
   setPermissions();

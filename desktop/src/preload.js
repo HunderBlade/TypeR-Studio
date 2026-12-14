@@ -12,6 +12,7 @@ webFrame.setVisualZoomLevelLimits(1, 1);
 
 contextBridge.exposeInMainWorld("TypeRDesktop", {
   platform: { darwin: "mac", win32: "windows" }[process.platform] || "linux",
+  wheelSource: process.platform === "darwin" ? () => ipcRenderer.sendSync("wheel-source") : null,
   alive: () => ipcRenderer.send("page-alive"),
   ready: () => ipcRenderer.send("page-ready"),
   setMenu: (model) => ipcRenderer.send("set-menu", model),
