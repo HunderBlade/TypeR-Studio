@@ -6,6 +6,8 @@ const path = require("path");
 const { REPO, describe } = require("./site-files");
 const pkg = require("../package.json");
 
+require("./build-scroll");
+
 const target = path.resolve(__dirname, "..", "content");
 fs.rmSync(target, { recursive: true, force: true });
 

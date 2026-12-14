@@ -537,11 +537,9 @@
         let way = setup.preferences().wheel;
         const HINTS = {
           pan: T("Alt + wheel: zoom · Ctrl + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.").replace(/\bCtrl\b/g, setup.IS_MAC ? "Cmd" : "Ctrl"),
-          zoom: T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers or pinch to zoom."),
-          auto: T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms."),
+          zoom: T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms."),
         };
         const list = [{ id: "pan", title: T("Like Photoshop") }, { id: "zoom", title: T("Wheel zooms, wheel click moves") }];
-        if (!setup.IS_MAC) list.push({ id: "auto", title: T("Mouse zooms, trackpad scrolls") });
         const hint = el("p", "onboard__meta");
         choices(pane, list, way, (id) => {
           way = id;
@@ -581,10 +579,8 @@
           saidTimer = setTimeout(() => { said.hidden = true; }, 700);
         };
         said.hidden = true;
-        pad.addEventListener("wheel", (event) => {
-          event.preventDefault();
+        const navigate = setup.navigationWheel((move, event) => {
           tip.hidden = true;
-          const move = setup.wheelGesture(event, way);
           if (move.pan) {
             view.x += move.pan[0];
             view.y += move.pan[1];
@@ -600,7 +596,8 @@
             say(`${T("Zooms")} · ${percent.format(zoom)}`);
           }
           draw();
-        }, { passive: false });
+        });
+        pad.addEventListener("wheel", (event) => navigate(event, way), { passive: false });
         // Holding the wheel down drags the page, as in the workspace
         let drag = null;
         pad.addEventListener("pointerdown", (event) => {
