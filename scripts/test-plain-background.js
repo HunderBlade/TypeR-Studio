@@ -35,6 +35,13 @@ assert.deepEqual({ ...mixed[0].colour }, { r: 220, g: 180, b: 90 });
 assert.equal(mixed[1].plain, false);
 assert.equal(mixed[1].data.reduce((sum, p) => sum + p, 0), 4000);
 
+// A rotated screen repeats every (5, 2) pixels, but only every 29 along a row.
+const tilted = classify((x, y) => {
+  if (x % 160 >= 27 && x % 160 < 133 && y >= 27 && y < 73) return white;
+  return (5 * x + 2 * y) % 29 === 0 ? [210, 210, 210] : white;
+});
+assert.ok(tilted.every(area => !area.plain), "angled screentone");
+
 let seed = 42;
 const dust = classify(() => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;

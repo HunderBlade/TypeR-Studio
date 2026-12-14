@@ -889,18 +889,28 @@
     if (dots < 8 || pixels < count * 0.015) return false;
     let length = 0;
     for (let s = 0; s < count; s++) if (marks[at[s]] > 1) queue[length++] = at[s];
-    // Count pairs along rows and columns. A rotated dot grid also repeats along
-    // these axes at common manga screen angles. Require more than chance overlap.
+    // Require more than chance overlap. A screen tilted away from the axes
+    // may only repeat along a row after dozens of pixels. For those shorter
+    // diagonal offsets, require repetition in both perpendicular directions.
     const needed = Math.max(6, Math.ceil(pixels * Math.max(0.18, pixels / count + 0.09)));
-    for (let step = 3; step <= Math.min(16, band + 2); step++) {
-      let across = 0, down = 0;
+    const repeats = (dx, dy) => {
+      let pairs = 0;
       for (let k = 0; k < length; k++) {
-        const i = queue[k];
-        const right = marks[i + step], below = marks[i + step * bw];
-        if (i % bw + step < bw && right > 1 && right !== marks[i]) across++;
-        if (below > 1 && below !== marks[i]) down++;
+        const i = queue[k], x = i % bw + dx;
+        if (x < 0 || x >= bw) continue;
+        const other = marks[i + dy * bw + dx];
+        if (other > 1 && other !== marks[i] && ++pairs >= needed) return true;
       }
-      if (across >= needed || down >= needed) return true;
+      return false;
+    };
+    for (let step = 3; step <= Math.min(16, band + 2); step++) {
+      if (repeats(step, 0) || repeats(0, step)) return true;
+    }
+    for (let dx = 2; dx <= Math.min(8, band + 2); dx++) {
+      for (let dy = 1; dy <= dx; dy++) {
+        if (repeats(dx, dy) && repeats(-dy, dx)) return true;
+        if (dy < dx && repeats(-dx, dy) && repeats(dy, dx)) return true;
+      }
     }
     return false;
   };
