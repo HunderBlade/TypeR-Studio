@@ -6080,11 +6080,19 @@
   const checkTextToolFont = async () => {
     const d = app.textDefaults;
     const chosen = d.font;
-    if (chosen === TEXT_TOOL_FONT.font || (await Fonts.ensure(chosen, d.family))) return;
-    // Keep the chosen face on Windows so it can recover after the next system font scan.
-    if (window.TypeRDesktop?.platform === "windows" || d.font !== chosen) return;
-    Object.assign(d, TEXT_TOOL_FONT);
-    renderOptions();
+    if (chosen === TEXT_TOOL_FONT.font) return;
+    const loaded = await Fonts.ensure(chosen, d.family);
+    const reset = () => {
+      if (d.font !== chosen) return;
+      Object.assign(d, TEXT_TOOL_FONT);
+      renderOptions();
+    };
+    if (window.TypeRDesktop?.platform === "windows" && Fonts.canListInstalled()) {
+      // Recheck even a recovered face, without holding up a hidden or warm launch.
+      Fonts.installedReady.then(() => {
+        if (!Fonts.get(chosen) && !Fonts.match(chosen)) reset();
+      });
+    } else if (!loaded) reset();
   };
   const inBoxOf = (layer) => {
     const shape = layer.params.layerText.textShape && layer.params.layerText.textShape[0];

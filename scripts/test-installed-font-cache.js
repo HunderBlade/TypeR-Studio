@@ -348,3 +348,98 @@ test("a font disabled without deleting its file loses temporary byte recovery", 
   assert.equal(warm.loaded.has("TR-Sample-Regular--vert"), false);
   assert.equal(warm.fonts.isMissing(name), true);
 });
+
+test("Font FixeR can transfer a recovered font to its worker more than once", async () => {
+  const warm = start(await train(), { held: true });
+  try {
+    await warm.restore.promise;
+    assert.equal(await warm.fonts.ensure(name), true);
+    for (let i = 0; i < 2; i++) {
+      const buffer = await warm.fonts.editingBuffer(name);
+      const received = structuredClone(buffer, { transfer: [buffer] });
+      assert.deepEqual(new Uint8Array(received), bytes);
+      assert.deepEqual(new Uint8Array(warm.fonts.get(name).src), bytes);
+    }
+  } finally {
+    warm.releaseNative();
+  }
+});
+
+test("a PSD matches the live spelling when an exact cached name disappears during loading", async () => {
+  const live = "[Transient]-Regular";
+  const warm = start(await train(), { held: true, names: [live] });
+  await warm.restore.promise;
+  const opening = track(warm.fonts.ready([removed]));
+  await nextTurn();
+  warm.releaseNative();
+  assert.equal(opening.done, false);
+  await opening.promise;
+  assert.equal(warm.fonts.isMissing(removed), false);
+  assert.equal(warm.fonts.match(removed)?.postScriptName, live);
+  assert.equal(warm.counts.query, 1);
+});
+
+test("a recovered alias does not hide a new exact PSD match", async () => {
+  const exact = "[Sample]-Regular";
+  const warm = start(await train(), { held: true, names: [name, exact] });
+  await warm.restore.promise;
+  await warm.fonts.ensure(name);
+  const opening = track(warm.fonts.ready([exact]));
+  await nextTurn();
+  warm.releaseNative();
+  assert.equal(opening.done, false);
+  await opening.promise;
+  assert.equal(warm.fonts.match(exact)?.postScriptName, exact);
+});
+
+// Run the Type tool's startup check with the same renderer and delayed live list.
+const appSource = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const checkTool = async (state, chosen) => {
+  const textDefaults = { font: chosen, family: "Sample", style: "Regular" };
+  const check = appSource.slice(appSource.indexOf("const checkTextToolFont ="), appSource.indexOf("const inBoxOf ="));
+  await vm.runInNewContext(check + "\ncheckTextToolFont()", {
+    window: { TypeRDesktop: { platform: "windows" } }, app: { textDefaults }, Fonts: state.fonts,
+    TEXT_TOOL_FONT: { font: "WildjessNormal", family: "Wildjess", style: "Normal" }, renderOptions() {},
+  });
+  return textDefaults;
+};
+
+test("the Type tool drops an uninstalled font after a successful Windows scan", async () => {
+  const cold = start(new Map(), { names: [name] });
+  await cold.restore.promise;
+  const defaults = await checkTool(cold, removed);
+  assert.equal(defaults.font, "WildjessNormal");
+});
+
+test("the Type tool rechecks provisional fonts without replacing a later choice", async () => {
+  const warm = start(await train(), { held: true, names: [] });
+  await warm.restore.promise;
+  const defaults = await checkTool(warm, name);
+  const changed = await checkTool(warm, name);
+  assert.equal(defaults.font, name);
+  changed.font = "Bangers-Regular";
+  warm.releaseNative();
+  await warm.fonts.useInstalled();
+  assert.equal(defaults.font, "WildjessNormal");
+  assert.equal(changed.font, "Bangers-Regular");
+});
+
+test("a hidden launch keeps the choice until a successful scan confirms it is gone", async () => {
+  const hidden = start(new Map(), { hidden: true, rejectFirst: true, names: [added] });
+  await hidden.restore.promise;
+  const defaults = await checkTool(hidden, name);
+  assert.equal(defaults.font, name);
+  await assert.rejects(hidden.fonts.useInstalled());
+  assert.equal(defaults.font, name);
+  await hidden.fonts.useInstalled();
+  assert.equal(defaults.font, "WildjessNormal");
+});
+
+test("the Type tool keeps a font rediscovered after a hidden launch", async () => {
+  const hidden = start(new Map(), { hidden: true, names: [name] });
+  await hidden.restore.promise;
+  const defaults = await checkTool(hidden, name);
+  await hidden.fonts.useInstalled();
+  assert.equal(hidden.fonts.get(name).ready, true);
+  assert.equal(defaults.font, name);
+});

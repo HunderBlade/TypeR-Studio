@@ -71,7 +71,15 @@
       if (nameFont(ps, family, style)) changed();
       return Promise.resolve(true);
     }
-    if (sameFont(ps)) return Promise.resolve(true);
+    const alias = sameFont(ps);
+    if (alias && alias.source !== "local") return Promise.resolve(true);
+    if (alias && !known) {
+      // A face already used by another layer can also be a provisional alias.
+      if (pendingList && installedData.get(alias.postScriptName)?.cached) {
+        return pendingList.catch(() => null).then(() => ensure(ps, fullName, family, style));
+      }
+      return Promise.resolve(true);
+    }
     if (pending.has(ps)) return pending.get(ps);
     const stored = known && known.source === "file" ? known : storedFont(ps, fullName);
     if (stored) return loadStored(stored.postScriptName);
@@ -107,15 +115,7 @@
         // Listing a font and loading it by name use different Chromium lookups.
         if (windowsFile) throw error;
         // A font added outside the watched folders might not be in the snapshot.
-        if (!installedData.has(ps) && pendingList) {
-          await pendingList;
-          const fresh = !installedData.has(ps) && firstNamed(indexOf().listed, ps, family, style);
-          if (fresh && fresh.postScriptName !== ps && await ensure(fresh.postScriptName)) {
-            missing.delete(ps);
-            localFailures.delete(ps);
-            return true;
-          }
-        }
+        if (!installedData.has(ps) && pendingList) await pendingList;
         src = await bytesOf({ source: "local", postScriptName: ps });
         if (!src) throw error;
         face = await new FontFace(css, src).load();
@@ -133,8 +133,18 @@
       localFailures.delete(ps);
       return true;
     };
-    const promise = load().catch(() => {
+    const promise = load().catch(async () => {
       if (fonts.get(ps)?.ready) return true;
+      // Either the CSS lookup or the byte read may have outlived the cached
+      // spelling. Check the live list before reporting the PSD font missing.
+      if (!installedData.has(ps)) {
+        const fresh = firstNamed(indexOf().listed, ps, family, style);
+        if (sameFont(ps) || (fresh && fresh.postScriptName !== ps && await ensure(fresh.postScriptName))) {
+          missing.delete(ps);
+          localFailures.delete(ps);
+          return true;
+        }
+      }
       missing.add(ps);
       localFailures.set(ps, [fullName, family, style]);
       return false;
@@ -858,6 +868,9 @@
   };
   let prepared = prepareInstalled().catch(() => null);
   let installedListed = false;
+  // A hidden launch, a cached list or a failed query cannot confirm removal.
+  let confirmInstalled;
+  const installedReady = new Promise((resolve) => { confirmInstalled = resolve; });
   let installedScan = null;
   let pendingList = null;
   const scanInstalled = async () => {
@@ -865,7 +878,7 @@
     prepared = null;
     const [system, recent] = await (early ? early.live : beginScan());
     if (recent.status === "rejected") console.warn("TypeR Studio: could not check Windows font files", recent.reason);
-    if (early && early.access.state !== "granted") return 0;
+    if (early && early.access.state !== "granted") return { count: 0, confirmed: false };
     if (early && system.status === "fulfilled") saveList(system.value).catch(() => {});
     const entries = new Map((system.value || []).map((entry) => [entry.postscriptName, entry]));
     for (const entry of recent.value || []) entries.set(entry.postscriptName, entry);
@@ -899,14 +912,12 @@
         removed = true;
       }
     }
-    if (!entries.size) {
-      if (removed) changed();
-      return 0;
-    }
-    const first = !installedListed;
-    installedListed = true;
-    addInstalled(entries, first || removed);
-    return entries.size;
+    if (entries.size) {
+      const first = !installedListed;
+      installedListed = true;
+      addInstalled(entries, first || removed);
+    } else if (removed) changed();
+    return { count: entries.size, confirmed: system.status === "fulfilled" };
   };
   const retryFailed = async (count) => {
     if (!count) return 0;
@@ -923,7 +934,11 @@
     if (!installedScan) {
       // A byte request can wait for publication, never for its own retry.
       pendingList = scanInstalled().finally(() => { pendingList = null; });
-      installedScan = pendingList.then(retryFailed).finally(() => { installedScan = null; });
+      installedScan = pendingList.then(async ({ count, confirmed }) => {
+        await retryFailed(count);
+        if (confirmed) confirmInstalled();
+        return count;
+      }).finally(() => { installedScan = null; });
     }
     return installedScan;
   };
@@ -1363,9 +1378,13 @@
         if (!response.ok) throw Error(ps);
         return response.arrayBuffer();
       }
-      return bytesOf(font);
+      // Font FixeR transfers ownership to a worker. Keep the renderer's copy
+      // intact for subsequent edits, metrics and OpenType variants.
+      const buffer = await bytesOf(font);
+      return buffer && (buffer === font.src || buffer === installedData.get(ps)?.windowsFile) ? buffer.slice(0) : buffer;
     },
     canListInstalled,
+    installedReady,
     useInstalled,
     installedListed: () => installedListed,
     refreshInstalled,
