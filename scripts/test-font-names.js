@@ -3,6 +3,7 @@
 // are simulated, with the names Photoshop 2026, macOS and Chrome gave fonts made for this.
 //
 //   node scripts/test-font-names.js
+//   node scripts/test-font-names.js --benchmark  (set FONTS_JS to compare another revision)
 //
 // A font's file gives it a PostScript name, which each program respells. For the file name
 // "[UEE] HomeEducation-Regular":
@@ -68,10 +69,11 @@ const fileOf = (font) => {
 
 // TypeR's fonts, on a computer that has `installed`. As Chrome does on a Mac, local() finds a
 // font by the system's spelling of its PostScript name or by its full name, and by nothing else.
-const computer = (installed, listable) => {
+const computer = (installed, listable, MapClass = Map) => {
   const window = {};
   const sandbox = {
     window,
+    Map: MapClass,
     document: { fonts: { add() {}, load: () => Promise.resolve([]) } },
     navigator: {},
     console: { warn() {}, log() {} },
@@ -92,17 +94,63 @@ const computer = (installed, listable) => {
     },
   };
   if (listable) {
-    window.queryLocalFonts = async () => installed.map((font) => ({
+    const entries = installed.map((font) => ({
       postscriptName: font.system,
       fullName: font.full,
       family: font.family,
       style: font.style,
       blob: async () => ({ arrayBuffer: async () => fileOf(font) }),
     }));
+    window.queryLocalFonts = async () => entries;
   }
   new Function(...Object.keys(sandbox), fs.readFileSync(SOURCE, "utf8"))(...Object.values(sandbox));
   return window.TypeRFonts;
 };
+
+// Count traversal work only while registering the OS list. Menu sorting and
+// the simulated font files are outside the measurement.
+const registration = (count, countWork = true) => {
+  const installed = Array.from({ length: count }, (_, i) => ({
+    system: `Demo${i}-Regular`, family: `Demo ${i}`, full: `Demo ${i} Regular`, style: "Regular",
+  }));
+  const work = { scans: 0, visits: 0 };
+  class CountingMap extends Map {
+    *values() {
+      work.scans++;
+      for (const value of super.values()) {
+        work.visits++;
+        yield value;
+      }
+    }
+  }
+  const Fonts = computer(installed, true, countWork ? CountingMap : Map);
+  const measure = async () => {
+    work.scans = work.visits = 0;
+    await Fonts.useInstalled();
+    return { ...work };
+  };
+  return { Fonts, measure };
+};
+
+// Time the native Map separately so counting visits doesn't skew the median.
+const benchmark = async () => {
+  console.log("Font registration (one warm-up, median of five fresh registries):", SOURCE);
+  for (const count of [500, 1000, 2000]) {
+    const times = [];
+    for (let run = 0; run <= 5; run++) {
+      const { Fonts } = registration(count, false);
+      const start = performance.now();
+      const found = await Fonts.useInstalled();
+      const elapsed = performance.now() - start;
+      if (found !== count || Fonts.list().length !== Fonts.BUILTIN.length + count) throw Error("Incomplete font list");
+      if (run) times.push(elapsed);
+    }
+    const { scans, visits } = await registration(count).measure();
+    const median = times.sort((a, b) => a - b)[2];
+    console.log(`${count} fonts: ${median.toFixed(2)} ms, ${scans} scans, ${visits} visits`);
+  }
+};
+
 const settle = () => new Promise((done) => setTimeout(done, 5));
 
 /* ------------------------------ what TypeR does with a PSD ------------------------------ */
@@ -147,6 +195,50 @@ const section = async (title, run) => {
 };
 
 (async () => {
+  if (process.argv.includes("--benchmark")) return benchmark();
+
+  await section("Listing many installed fonts takes a bounded number of registry scans", async () => {
+    for (const count of [1000, 2000]) {
+      const { Fonts, measure } = registration(count);
+      const expected = Fonts.list().length + count;
+      let changes = 0;
+      Fonts.onChange(() => changes++);
+      const { scans, visits } = await measure();
+      check(scans <= 2 && visits <= 2 * expected, `${count} new fonts`, `${scans} scans, ${visits} visits`);
+      check(Fonts.list().length === expected && changes === 1, "all fonts listed with one notification");
+      await measure();
+      check(Fonts.list().length === expected && changes === 1, "an unchanged scan is silent and adds no duplicates");
+    }
+  });
+
+  await section("A corrected family affects later aliases in the same list", async () => {
+    const Fonts = computer([
+      { system: "First", family: "First" },
+      { system: "Existing-Choice", family: "B", style: "Regular" },
+      { system: "B-Regular", family: "B", full: "B", style: "Regular" },
+    ], true);
+    // Two faces loaded before enumeration. The first entry starts the lookup,
+    // the second corrects the older face, and the last can now match either.
+    await Fonts.ensure("Existing-Choice", "Existing Choice", "Before", "Regular");
+    await Fonts.ensure("B");
+    await Fonts.useInstalled();
+    check(Fonts.match("B-Regular")?.postScriptName === "Existing-Choice", "earlier loaded face wins after the rename");
+    check(Fonts.list().some(font => font.postScriptName === "B"), "the unrelated guessed face stays visible");
+  });
+
+  await section("Repeated names and colliding spellings keep the first insertion order", async () => {
+    const Fonts = computer([
+      { system: "A-B", family: "Old" },
+      { system: "A_B", family: "Other" },
+      { system: "A-B", family: "Final", style: "Bold" },
+    ], true);
+    await Fonts.useInstalled();
+    const faces = Fonts.list().filter(font => ["A-B", "A_B"].includes(font.postScriptName));
+    check(faces.length === 2 && faces[0].family === "Final" && faces[0].style === "Bold", "duplicate metadata updated once");
+    await Fonts.ensure("AB");
+    check(Fonts.match("AB")?.postScriptName === "A-B", "first lookup after registration finds the first listed spelling");
+  });
+
   await section("A PSD from Photoshop opens with its font found (the computer's fonts listed)", async () => {
     const Fonts = computer(FONTS, true);
     await Fonts.useInstalled();

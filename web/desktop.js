@@ -635,17 +635,23 @@
         if (typingNow()) Desktop.textEdit(command);
       });
     }
-    // The computer's fonts are there from the start (main.js grants them). One installed while
-    // the app is open shows up as soon as its file is in a font folder (main.js says so), or
-    // when the app is back in front.
+    // Refresh when a font folder changes, and retry Local Font Access when the document is visible.
     let fontsAsked = 0;
-    const lookForFonts = () => {
+    const lookForFonts = () => window.TypeRFonts.refreshInstalled().catch(() => {});
+    const refreshVisibleFonts = (afterShowing = false) => {
+      if (document.visibilityState !== "visible") return;
+      if (!afterShowing && Date.now() - fontsAsked < 5000) return;
       fontsAsked = Date.now();
-      window.TypeRFonts.refreshInstalled().catch(() => {});
+      // refreshInstalled already queries a listed system. Only a hidden start
+      // needs an explicit first listing when the window becomes visible.
+      if (window.TypeRFonts.installedListed()) return lookForFonts();
+      window.TypeRFonts.useInstalled().catch((error) => {
+        fontsAsked = 0;
+        console.warn("TypeR Studio: could not refresh installed fonts", error);
+      }).then(lookForFonts);
     };
-    window.addEventListener("focus", () => {
-      if (Date.now() - fontsAsked >= 5000) lookForFonts();
-    });
+    window.addEventListener("focus", () => refreshVisibleFonts());
+    document.addEventListener("visibilitychange", () => refreshVisibleFonts(true));
     if (Desktop.onFontsChanged) Desktop.onFontsChanged(lookForFonts);
     Desktop.onUpdateReady(() => {
       progressPutAway = false;
