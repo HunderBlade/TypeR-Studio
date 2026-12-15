@@ -47,9 +47,15 @@ async function main() {
       ops.setTextStyle([text.id], { color: { red: 0, green: 0, blue: 255 } });
     });
 
-    const modeMenu = async () => {
+    const chooseMode = async (label) => {
+      // macOS presents these commands in the native application menu.
+      if (process.platform === "darwin") return page.evaluate((label) => {
+        const image = window.TypeRApp.MENUS.find(([name]) => name === "Image")[1];
+        image.find(item => item?.label === "Mode").submenu.find(item => item.label === label).action();
+      }, label);
       await page.getByRole("menuitem", { name: "Image", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Mode/ }).press("ArrowRight");
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
     };
     const inspect = () => page.evaluate(() => {
       const { app, colorModeOf } = window.TypeRPhotoshop;
@@ -58,8 +64,7 @@ async function main() {
       return { mode: colorModeOf(app.doc), paper: pixel(paper.bitmap), hidden: pixel(hidden.bitmap), text: text.params.layerText.textStyleRange[0].textStyle.color, mask: pixel(hidden.mask.canvas) };
     });
     const original = await inspect();
-    await modeMenu();
-    await page.getByRole("menuitem", { name: /^Grayscale$/ }).click();
+    await chooseMode("Grayscale");
     const gray = await inspect();
     assert.deepEqual(gray, { mode: 1, paper: [76, 76, 76, 255], hidden: [150, 150, 150, 255], text: { red: 29, green: 29, blue: 29 }, mask: original.mask });
     assert.ok(await page.evaluate(() => window.TypeRPhotoshop.ops.undo()));
@@ -81,10 +86,21 @@ async function main() {
       assert.deepEqual(read, { ...gray, mode, kinds: ["raster", "raster", "text"], hiddenVisible: false });
     };
     await save(1);
-    await modeMenu();
-    await page.getByRole("menuitem", { name: /^RGB Color$/ }).click();
+    await chooseMode("RGB Color");
     assert.deepEqual(await inspect(), { ...gray, mode: 3 });
     await save(3);
+    const pattern = await page.evaluate(async () => {
+      const { app, ops, embedPattern, patternOf, GRAYSCALE } = window.TypeRPhotoshop;
+      const tile = embedPattern({ id: crypto.randomUUID(), name: "Red tile" }, { w: 1, h: 1, data: new Uint8ClampedArray([255, 0, 0, 255]) });
+      ops.setLayerEffects([app.doc.state.layers[2].id], { patternOverlay: { enabled: true, opacity: 100, scale: 100, pattern: tile } });
+      ops.convertColorMode(GRAYSCALE);
+      const bytes = await window.TypeRPSD.write(app.doc);
+      const lib = await window.TypeRPSD.library();
+      const saved = lib.readPsd(bytes, { useImageData: true });
+      ops.undo();
+      return { gray: Array.from(saved.patterns[0].data), mode: saved.colorMode, original: Array.from(patternOf(app.doc.state.layers[2].effects.patternOverlay.pattern).data) };
+    });
+    assert.deepEqual(pattern, { gray: [76, 76, 76, 255], mode: 1, original: [255, 0, 0, 255] });
     console.log("ok Image > Mode converts layered PSDs, preserves text and masks, and supports Undo and Redo");
   } catch (error) {
     console.error(error);

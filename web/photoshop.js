@@ -8839,6 +8839,23 @@
 
   const grayscaleLayers = (layers) => {
     const converted = new WeakMap();
+    // Preserve the original pattern for Undo and other documents sharing it.
+    const tiles = new Map();
+    const grayPattern = (pattern) => {
+      if (tiles.has(pattern.id)) return tiles.get(pattern.id);
+      const picture = patternOf(pattern);
+      if (!picture) return pattern;
+      const { w, h, data } = picture;
+      let pixels;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === data[i + 1] && data[i] === data[i + 2]) continue;
+        pixels ||= new Uint8ClampedArray(data);
+        pixels.fill(grayValue(data[i], data[i + 1], data[i + 2]), i, i + 3);
+      }
+      const tile = pixels ? embedPattern({ id: crypto.randomUUID(), name: pattern.name }, { w, h, data: pixels }) : pattern;
+      tiles.set(pattern.id, tile);
+      return tile;
+    };
     // Text styles, layer effects and paint use both long and short RGB channel names.
     const convert = (value) => {
       if (!value || typeof value !== "object") return value;
@@ -8879,6 +8896,11 @@
       const paint = (layer.paint || NONE).map((op) => fields(op, ["color", "spec", "canvas", "source", "pieces"]));
       const raw = layer.raw && fields(layer.raw, ["canvas", "text", "effects", "vectorFill", "vectorStroke", "adjustment"]);
       const changes = {};
+      const overlay = next.effects?.patternOverlay;
+      if (overlay?.pattern) {
+        const pattern = grayPattern(overlay.pattern);
+        if (pattern !== overlay.pattern) changes.effects = { ...next.effects, patternOverlay: { ...overlay, pattern } };
+      }
       if (paint.some((op, index) => op !== layer.paint[index])) changes.paint = paint;
       if (raw !== layer.raw) changes.raw = raw;
       return Object.keys(changes).length ? Object.assign({}, next, changes) : next;
