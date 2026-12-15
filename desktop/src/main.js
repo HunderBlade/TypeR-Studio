@@ -9,6 +9,7 @@ const localAI = require("./local-ai");
 const discord = require("./discord");
 const { createFirefly } = require("./firefly");
 const { createGeminiWeb } = require("./gemini-web");
+const { createWindowsFontFiles } = require("./windows-font-files");
 
 const SCHEME = "typer";
 const HOST = "app";
@@ -827,6 +828,12 @@ const fontFolder = () => (isTest && process.env.TYPER_TEST_FONTS) || (isMac
   : process.platform === "win32"
     ? path.join(process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"), "Microsoft", "Windows", "Fonts")
     : path.join(process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share"), "fonts"));
+const windowsFontFiles = process.platform === "win32" ? createWindowsFontFiles([
+  path.join(process.env.SystemRoot || "C:\\Windows", "Fonts"),
+  fontFolder(),
+], FONT_FILE_LIMIT) : null;
+ipcMain.handle("windows-font-files", (event) => fromEditor(event) && windowsFontFiles ? windowsFontFiles.list() : []);
+ipcMain.handle("windows-font-file", (event, id, revision) => fromEditor(event) && windowsFontFiles ? windowsFontFiles.read(id, revision) : null);
 const psQuote = (value) => `'${String(value).replace(/'/g, "''")}'`;
 const registerWindowsFonts = (entries) => new Promise((resolve, reject) => {
   const script = [
