@@ -139,12 +139,9 @@
       }
     }
     const lib = await library();
-    await nextFrame();
+    await PS().nextPaint();
     return lib.readPsd(new Uint8Array(buffer), { skipCompositeImageData: true, skipThumbnail: true, logMissingFeatures: false });
   };
-
-  // Lets the "working" notice appear before a long, blocking read or write
-  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
   /* --------------------------- text, PSD to TypeR --------------------------- */
 
@@ -632,8 +629,8 @@
 
   // A text's Drop Shadow, Outer Glow, Inner Shadow, Inner Glow, Colour Overlay and Gradient
   // Overlay, as TypeR draws them (see FX_DEFAULTS in photoshop.js). The rest of a layer style
-  // (bevel, satin, pattern, contours, noise) stays in the file as it was, and isn't drawn.
-  const FX_IN_FILE = { dropShadow: "dropShadow", outerGlow: "outerGlow", innerShadow: "innerShadow", innerGlow: "innerGlow", colorOverlay: "solidFill", gradientOverlay: "gradientOverlay" };
+  // (bevel, satin, contours, noise) stays in the file as it was, and isn't drawn.
+  const FX_IN_FILE = { dropShadow: "dropShadow", outerGlow: "outerGlow", innerShadow: "innerShadow", innerGlow: "innerGlow", colorOverlay: "solidFill", gradientOverlay: "gradientOverlay", patternOverlay: "patternOverlay" };
   const FX_LISTS = new Set(["dropShadow", "innerShadow", "solidFill", "gradientOverlay"]);
   const FX_NAMES = Object.keys(FX_IN_FILE);
   const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
@@ -693,13 +690,13 @@
       else if (name === "innerShadow") out[name] = Object.assign(common, { color: color(fx), opacity: percent(fx.opacity), angle: angle(fx), distance: length(fx.distance), choke: round(unitValue(fx.choke), 2), size: length(fx.size) });
       else if (name === "innerGlow") out[name] = Object.assign(common, { color: color(fx), opacity: percent(fx.opacity), choke: round(unitValue(fx.choke), 2), size: length(fx.size) });
       else if (name === "colorOverlay") out[name] = Object.assign(common, { color: color(fx), opacity: percent(fx.opacity) });
-      else out[name] = Object.assign(common, { opacity: percent(fx.opacity), stops: stopsFromPsd(fx.gradient), style: fx.type || "linear", angle: round(typeof fx.angle === "number" ? fx.angle : 90, 2), scale: percent(fx.scale), reverse: Boolean(fx.reverse) });
+      else if (name === "patternOverlay") {
+        if (fx.pattern && fx.pattern.id) out[name] = Object.assign(common, {
+          opacity: percent(fx.opacity), scale: percent(fx.scale), angle: round(fx.angle || 0, 2), align: fx.align !== false,
+          phase: { x: fx.phase?.x || 0, y: fx.phase?.y || 0 }, pattern: { id: fx.pattern.id, name: fx.pattern.name },
+        });
+      } else out[name] = Object.assign(common, { opacity: percent(fx.opacity), stops: stopsFromPsd(fx.gradient), style: fx.type || "linear", angle: round(typeof fx.angle === "number" ? fx.angle : 90, 2), scale: percent(fx.scale), reverse: Boolean(fx.reverse) });
     });
-    // A Pattern Overlay, drawn from the file's own pattern and kept in it as it was
-    const pattern = effects.patternOverlay;
-    if (pattern && typeof pattern === "object" && pattern.pattern && pattern.pattern.id) {
-      out.patternOverlay = { enabled: !off && pattern.enabled !== false, blend: fxBlendIn(pattern.blendMode), opacity: percent(pattern.opacity), scale: percent(pattern.scale), angle: round(typeof pattern.angle === "number" ? pattern.angle : 0, 2), phase: pattern.phase ? { x: pattern.phase.x || 0, y: pattern.phase.y || 0 } : undefined, pattern: { id: pattern.pattern.id, name: pattern.pattern.name } };
-    }
     return Object.keys(out).length ? out : undefined;
   };
 
@@ -1328,6 +1325,20 @@
 
     await Fonts.ready(fontNames);
     const missing = Array.from(new Set(fontNames)).filter((name) => name && Fonts.isMissing(name));
+    // A font this computer has under another spelling of its name (Photoshop and the computer
+    // don't spell every name alike): the text takes the font as it's known here, family and
+    // style with it, and the file's own name is kept for when it's saved again
+    layers.forEach((layer) => {
+      if (layer.kind !== "text") return;
+      layer.params.layerText.textStyleRange.forEach(({ textStyle }) => {
+        const name = textStyle.fontPostScriptName;
+        const font = name && Fonts.match(name);
+        if (!font || font.postScriptName === name) return;
+        Fonts.psdNamed(font.postScriptName, name);
+        textStyle.fontPostScriptName = font.postScriptName;
+        if (!font.guessed) Object.assign(textStyle, { fontName: font.family, fontStyleName: font.style });
+      });
+    });
 
     const source = Object.assign({}, psd);
     delete source.children;
@@ -1387,7 +1398,7 @@
   const styleToPsd = (style, resolution, vertical) => {
     const color = style.color || { red: 0, green: 0, blue: 0 };
     const out = {
-      font: { name: style.fontPostScriptName || style.fontName || "ArialMT" },
+      font: { name: Fonts.psdNameOf(style.fontPostScriptName) || style.fontName || "ArialMT" },
       fontSize: ((style.impliedFontSize || style.size || 12) * resolution) / 72,
       fillColor: { r: color.red, g: color.green, b: color.blue },
       autoLeading: style.autoLeading !== false,
@@ -1897,6 +1908,14 @@
       out.color = { r: color.r, g: color.g, b: color.b };
     }
     if (changed("opacity")) out.opacity = (ours.opacity === undefined ? 100 : ours.opacity) / 100;
+    if (name === "patternOverlay") {
+      if (changed("pattern")) out.pattern = { id: ours.pattern.id, name: ours.pattern.name };
+      if (changed("scale")) out.scale = (ours.scale ?? 100) / 100;
+      if (changed("angle")) out.angle = ours.angle || 0;
+      if (changed("align")) out.align = ours.align !== false;
+      if (changed("phase")) out.phase = ours.phase || { x: 0, y: 0 };
+      return out;
+    }
     if (name === "gradientOverlay") {
       if (changed("stops")) out.gradient = gradientOut(ours.stops, entry && entry.gradient);
       if (changed("style")) out.type = ours.style || "linear";
@@ -1964,7 +1983,7 @@
     node.effects = effects;
     const shown = PS().effectsOn(layer);
     if (!shown) return;
-    if ((layer.blend || "normal") !== "normal" && ["innerShadow", "innerGlow", "colorOverlay", "gradientOverlay"].some((name) => shown[name] && shown[name].enabled !== false)) node.blendInteriorElements = true;
+    if ((layer.blend || "normal") !== "normal" && ["innerShadow", "innerGlow", "colorOverlay", "gradientOverlay", "patternOverlay"].some((name) => shown[name] && shown[name].enabled !== false)) node.blendInteriorElements = true;
     if (layer.mask) node.layerMaskAsGlobalMask = true;
     if (layer.vectorMask) node.vectorMaskAsGlobalMask = true;
   };
@@ -2329,13 +2348,15 @@
       }
     }
     const lib = await library();
-    await nextFrame();
+    await PS().nextPaint();
     return lib.writePsdUint8Array(root, Object.assign({ generateThumbnail: Boolean(composite) }, options));
   };
 
   // A PSB when the file's name says so, or when the page is too large for a PSD
   const write = async (doc, target = doc.name) => {
-    await nextFrame();
+    await PS().nextPaint();
+    // Each font goes into the file under the name Photoshop knows it by, which its file says
+    await Fonts.psdNamesReady(doc.state.layers.flatMap((layer) => (layer.kind === "text" && layer.params && layer.params.layerText ? (layer.params.layerText.textStyleRange || []).map((range) => range.textStyle.fontPostScriptName) : [])));
     const engine = PS();
     const flags = { editedText: false, written: new Map() };
     const children = [];
@@ -2386,6 +2407,17 @@
     else imageResources.xmpMetadata = xmp;
     const colorMode = engine.colorModeOf(doc) || engine.RGB;
     const root = Object.assign({}, source, { width: doc.width, height: doc.height, colorMode, bitsPerChannel: 8, canvas: composite, children, imageResources });
+    // Keep every original resource, adding each new tile once without mutating the source.
+    const patterns = new Map((source.patterns || []).map((item) => [item.id, item]));
+    for (const layer of doc.state.layers) {
+      const tile = layer.effects?.patternOverlay?.pattern;
+      if (!tile || patterns.has(tile.id)) continue;
+      const picture = PS().patternOf(tile);
+      if (!picture) continue;
+      const { w, h, data } = picture;
+      patterns.set(tile.id, { id: tile.id, name: tile.name, x: h, y: w, bounds: { x: 0, y: 0, w, h }, data });
+    }
+    if (patterns.size) root.patterns = Array.from(patterns.values());
     // A greyscale file given colour here (a Gradient, a coloured text, a pasted picture…) goes
     // on in RGB, as Photoshop's Image > Mode > RGB Color would: in greyscale it would get only
     // the greys. Its grey profile can't describe RGB: Photoshop takes its own instead.

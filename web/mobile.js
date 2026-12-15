@@ -46,7 +46,7 @@
   // only keeps these three fields: they get their methods back as they come out (see below).
   const MARK = "typerNative";
   const TYPES = {
-    psd: "image/vnd.adobe.photoshop", psb: "image/vnd.adobe.photoshop", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+    psd: "image/vnd.adobe.photoshop", psb: "image/vnd.adobe.photoshop", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff", gif: "image/gif",
     idml: "application/vnd.adobe.indesign-idml-package", indd: "application/x-indesign", indt: "application/x-indesign",
     ttf: "font/ttf", otf: "font/otf", ttc: "font/collection", otc: "font/collection", woff: "font/woff", woff2: "font/woff2",
     json: "application/json", zip: "application/zip", txt: "text/plain", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -236,17 +236,33 @@
   // One at a time, when several come at once.
   let saving = Promise.resolve();
   const saveBlob = (blob, name) => {
-    saving = saving.then(async () => {
-      try {
-        const handle = await window.showSaveFilePicker({ suggestedName: name });
-        const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-      } catch (error) {
-        if (error.name !== "AbortError") console.error("TypeR Studio: could not save", name, error);
-      }
+    const pending = saving.then(async () => {
+      const handle = await window.showSaveFilePicker({ suggestedName: name });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
     });
-    return saving;
+    saving = pending.catch(() => {});
+    return pending;
+  };
+  const recover = async () => {
+    if (!can("recoveries")) return;
+    const { T, dialog, toast, fill } = window.TypeRApp;
+    const { entries } = await ask("recoveries");
+    for (const entry of entries) {
+      if (!await dialog({ title: T("Recover original"), body: entry.name, ok: T("Save As…") })) break;
+      try {
+        const response = await fetch(Capacitor.convertFileSrc(entry.path));
+        if (!response.ok) throw new Error(entry.name);
+        const blob = await response.blob();
+        if (!blob.size) throw new Error(entry.name);
+        await saveBlob(blob, "TypeR-" + entry.name);
+        await ask("recovered", { id: entry.id });
+      } catch (error) {
+        if (error.name !== "AbortError") toast(fill(T("Could not save: {error}"), { error: error.message }), true);
+        break;
+      }
+    }
   };
   if (can("createFile")) {
     const click = HTMLAnchorElement.prototype.click;
@@ -303,7 +319,7 @@
   if (Bars) {
     const Shell = window.TypeRShell;
     const COVERS = "dialog[open], .font-menu, .menu__list--context, .brush-picker, .grad-editor, #busy:not([hidden])";
-    const wanted = () => Shell.kind === "phone" && Shell.side === "bottom";
+    const wanted = () => Shell.kind === "phone" && Shell.side === "bottom" && !root.classList.contains("touch-focus");
     let sent = "";
     let waiting = false;
     const push = () => {
@@ -384,8 +400,15 @@
   whenBooted(() => {
     if (!can("opened")) return;
     Native.addListener("open", ({ files }) => openGiven(files));
+    if (can("recoveries")) {
+      const offer = () => {
+        if (document.querySelector("dialog[open]")) return setTimeout(offer, 1000);
+        recover().catch(console.error);
+      };
+      setTimeout(offer, 1200);
+    }
     Native.opened().then(({ files }) => openGiven(files)).catch((error) => console.error(error));
   });
 
-  window.TypeRMobile = { platform, saveBlob };
+  window.TypeRMobile = { platform, saveBlob, recover };
 })();

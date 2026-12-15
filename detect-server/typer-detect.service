@@ -1,0 +1,29 @@
+# /etc/systemd/system/typer-detect.service
+[Unit]
+Description=TypeR text detection
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/typer-detect
+ExecStart=/opt/typer-detect/.venv/bin/python server.py
+Environment=PROXY=1 PORT=8791 MODEL=/var/lib/typer-detect/typer-text-detect-v5.onnx PYTHONDONTWRITEBYTECODE=1
+DynamicUser=yes
+StateDirectory=typer-detect
+Restart=always
+RestartSec=5
+# The machine's other services come first
+Nice=10
+CPUWeight=20
+MemoryMax=1500M
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

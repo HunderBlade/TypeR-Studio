@@ -54,6 +54,11 @@ const ENGLISH = {
   'Ah...': 'Ah...',
   'Euh...': 'Um...',
   'Ils sont géants...!!': 'They’re huge...!!',
+  'Mais c’est...': 'But that’s...',
+  'La lanterne de cristal !': 'The crystal lantern!',
+  'Veuillez excuser mon arrivée impromptue !': 'Please excuse my sudden visit!',
+  'Ce que\rvous portez\rautour du cou, c’est la lanterne de cristal... N’est-ce\rpas ?': 'What you\rwear around\ryour neck\ris the\rcrystal\rlantern...\risn’t it?',
+  'Accepteriez-\rvous de me la vendre en échange de cette herbe\rà chat ?': 'Would you\rsell it to me\rin exchange\rfor this\rcatnip?',
 };
 const toEnglish = (page) => page.evaluate((english) => {
   const PS = window.TypeRPhotoshop;
@@ -64,11 +69,13 @@ const toEnglish = (page) => page.evaluate((english) => {
 }, ENGLISH);
 // The last frames without the bars at the bottom of the page
 const tidy = (page) => page.evaluate(() => document.querySelectorAll('.gentray, .ctxbar, #toast').forEach((e) => { e.style.display = 'none'; }));
-const LAMA = { 'typer.web.generative': JSON.stringify({ service: 'local', models: { local: 'lama-manga' } }) };
+// Detect Text's engine already chosen: its first question isn't what the demos are about
+const CHOSEN = { 'typer.web.textmask': JSON.stringify({ chosen: true }) };
+const LAMA = { ...CHOSEN, 'typer.web.generative': JSON.stringify({ service: 'local', models: { local: 'lama-manga' } }) };
 // Generative Fill's demo: Nano Banana 2.1 on fal.ai, with the key given in FAL_KEY (never kept)
 const NANO_BANANA = () => {
   if (!process.env.FAL_KEY) throw new Error('generative-fill needs a fal.ai key in FAL_KEY');
-  return { 'typer.web.generative': JSON.stringify({ service: 'fal', keys: { fal: process.env.FAL_KEY }, models: { fal: 'google/nano-banana-2.1/edit' } }) };
+  return { ...CHOSEN, 'typer.web.generative': JSON.stringify({ service: 'fal', keys: { fal: process.env.FAL_KEY }, models: { fal: 'google/nano-banana-2.1/edit' } }) };
 };
 const STORAGE = { 'generative-fill': NANO_BANANA, 'text-detection': NANO_BANANA };
 
@@ -121,6 +128,98 @@ const DEMOS = {
     await tidy(page); await sleep(200);
     await r.hide(); await r.shot(); r.hold(2.2);
     r.encode(OUT);
+  },
+  // Every text found and sorted, the SFX left out, then the rest erased
+  async moji(page) {
+    const at = async (x, y) => docToScreen(page, x, y);
+    await setup(page, `${PAGES}/04.psd`, [0, 0, 1114, 700], 'lasso');
+    const r = new Rec(page, 'moji', { clip: CLIP, x: 520, y: 330 });
+    await r.cursor(); await r.shot(); r.hold(0.5);
+    await r.moveTo(...(await center(page, 'text=Detect Text')));
+    await r.click();
+    // The first time downloads the model: not what the demo is about
+    await page.waitForSelector('.text-block', { timeout: 180000 });
+    await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+    await sleep(500); await r.shot(); r.hold(2);
+    const poster = r.n - 1;
+    const sfx = '.ctxbar .text-types label:nth-of-type(3)';
+    await r.moveTo(...(await center(page, sfx)));
+    await r.click(); r.hold(1.2);
+    await r.moveTo(...(await center(page, '.ctxbar__gen')));
+    await r.click();
+    const done = () => page.evaluate(() => {
+      const names = window.TypeRPhotoshop.app.doc.state.layers.map((l) => l.name).join('|');
+      const tray = document.querySelector('.gentray');
+      return /TypeR Clean|Text removed/.test(names) && !(tray && /Generating|Waiting|Downloading/.test(tray.innerText));
+    });
+    await r.moveTo(...(await at(1090, 690)), 20);
+    await r.film(done, { every: 200, keep: 2, max: 90000 });
+    await sleep(500); await tidy(page); await sleep(200);
+    await r.hide(); await r.shot(); r.hold(2.2);
+    r.encode(OUT, { poster });
+  },
+  // Lasso the lettering over just one panel, leaving the neighbouring SFX untouched.
+  async 'moji-selection'(page) {
+    await setup(page, `${PAGES}/02.psd`, [0, 0, 1114, 700], 'lasso');
+    const r = new Rec(page, 'moji-selection', { clip: CLIP, x: 290, y: 242 });
+    const outline = [[113,114],[115,68],[165,26],[233,8],[361,12],[394,47],[383,90],[313,119],[274,124],[231,150],[199,160],[176,122],[145,133],[113,114]];
+    const points = await Promise.all(outline.map(([x, y]) => docToScreen(page, x, y)));
+    await r.cursor(); await r.shot(); r.hold(0.45);
+    await r.drag(points, 52); r.hold(0.7);
+    await r.moveTo(...(await center(page, '#ctxbar button:has-text("Detect Text")')));
+    await r.click();
+    await page.waitForSelector('.text-block', { timeout: 60000 });
+    await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+    await sleep(350); await r.shot();
+    const poster = r.n - 1;
+    await r.moveTo(420, 325, 16); await r.hide(); await r.shot(); r.hold(2);
+    r.encode(OUT, { poster });
+  },
+  // Show the actual switch and compare the number of redraws for the same selection.
+  // No Google session, no upload and no simulated result from Gemini.
+  async 'one-generation'(page) {
+    await page.addInitScript(() => {
+      if (window !== window.top) return;
+      window.TypeRDesktop = { gemini: { status: async () => ({ connected: true }), onState() {} } };
+      localStorage.setItem('typer.web.generative', JSON.stringify({
+        service: 'gemini', models: { gemini: 'nano-banana-pro' }, oneGeneration: false,
+      }));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.TypeRApp?.booted);
+    await page.addStyleTag({ content: '.fontbar { display: none !important; }' });
+    await setup(page, `${PAGES}/02.psd`, [0, 0, 1114, 700], 'lasso');
+    const r = new Rec(page, 'one-generation', { clip: CLIP, x: 610, y: 304 });
+    await r.cursor(); await r.shot(); r.hold(0.4);
+    await r.moveTo(...(await center(page, '#ctxbar button:has-text("Detect Text")')));
+    await r.click();
+    await page.waitForSelector('.ctxbar__once', { timeout: 60000 });
+    const count = await page.evaluate(() => {
+      document.getElementById('toast').hidden = true;
+      const { app: { doc }, ops } = TypeRPhotoshop;
+      const mask = ops.selectionFullMask(doc.state.selection);
+      const size = Math.min(Math.max(doc.width, doc.height), Math.round(1.45 * Math.min(doc.width, doc.height)));
+      const grow = Math.max(2, Math.round(size * .003));
+      return TypeRTextMask.areasOf(mask, ops.reshapePage().data, doc.width, doc.height, Math.max(1, Math.round(grow / 2)), grow).filter(area => !area.plain).length;
+    });
+    if (count < 2) throw Error('This page needs several areas over artwork');
+    await sleep(350); await r.shot(); r.hold(0.65);
+    const caption = async () => page.evaluate((count) => {
+      const once = document.querySelector('.ctxbar__once input').checked;
+      const label = document.getElementById('__estimate') || document.createElement('div');
+      label.id = '__estimate';
+      label.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:128px;background:#14181ff5;color:white;border:1px solid #ffffff44;border-radius:12px;padding:12px 19px;font:600 19px system-ui;box-shadow:0 6px 20px #0005;pointer-events:none;display:flex;gap:14px;align-items:center;z-index:5000';
+      label.innerHTML = '<span style="font-size:15px;color:#cad2df">Nano Banana Pro</span><span style="background:#ffffff33;width:1px;height:20px"></span>' +
+        (once ? '<s style="color:#a1aab8">' + count + '</s><span style="color:#76eac0">1 generation</span>' : '<span>' + count + ' generations</span>');
+      document.body.append(label);
+    }, count);
+    await caption(); await r.shot(); r.hold(1);
+    await r.moveTo(...(await center(page, '.ctxbar__once input')), 26);
+    await r.click(async () => { await sleep(350); await caption(); });
+    if (!await page.isChecked('.ctxbar__once input')) throw Error('One Generation was not enabled');
+    r.hold(0.5); await r.moveTo(...(await center(page, '#ctxbar button:has-text("Remove Text")')), 18);
+    await r.hide(); await r.shot(); r.hold(2.4);
+    r.encode(OUT, { poster: r.n - 1 });
   },
   async 'generative-fill'(page) {
     await setup(page, `${PAGES}/11.psd`, [120, 712, 780, 1214], 'lasso');
