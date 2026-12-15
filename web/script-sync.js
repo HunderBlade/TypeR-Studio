@@ -27,6 +27,7 @@
 
   const connect = (store, switchPages, psdSync) => {
     if (typeof window.showOpenFilePicker !== "function") return;
+    const T = (text) => window.parent.TypeRApp.T(text);
     const sources = new Map();
     const loading = new Map();
     let disposed = false, busy = false, dialog = null;
@@ -34,11 +35,12 @@
     const storagePath = window.parent.TypeRKit.activeStoragePath();
     const key = (id) => storagePath + ":" + id;
     const notice = (text) => store.dispatch({ type: "showNotice", text, kind: "warning" });
+    const syncError = (error) => notice(T("Sync TXT") + " · " + error.message);
     const load = async (id) => {
       if (sources.has(id)) return sources.get(id);
       if (!loading.has(id)) {
         loading.set(id, record(key(id)).catch(() => {
-          if (!disposed) notice("Could not restore TXT sync. Choose the TXT file again.");
+          if (!disposed) notice(T("TXT paused") + " · " + T("Choose TXT…"));
         }).then((saved) => {
           if (!sources.has(id)) sources.set(id, saved || null);
           return sources.get(id);
@@ -50,16 +52,13 @@
       const saved = sources.get(id);
       return saved?.handle ? saved : null;
     };
-    const disposeRefine = window.TypeRRefine?.connect(store, storagePath, async (tab) => {
-      await load(tab);
-      return getSource(tab);
-    });
     const button = document.createElement("button");
     button.type = "button";
     button.className = "footer-icon-button";
     button.dataset.tour = "sync-txt";
     // Keep this readable even when the footer compresses its other controls.
     button.style.cssText = "width:auto;padding:0 6px;font-size:11px;white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis";
+    const syncMode = (source) => source.twoWay ? T("Edits are saved automatically.") : T("Read-only sync");
     const update = () => {
       if (disposed) return;
       const footer = document.querySelector(".footer-actions");
@@ -85,15 +84,15 @@
           const changed = await app.switchWorkFolder(activeFolder, store.getState().lastOpenedImagePath, current);
           if (current() && !initial && !changed) app.linkPages();
         }).catch((error) => {
-          if (!disposed && store.getState().currentTabId === id) notice("Work folder: " + error.message);
+          if (!disposed && store.getState().currentTabId === id) syncError(error);
         });
       }
       const pending = source?.twoWay && normalize(store.getState().text || "") !== source.text;
-      const label = source ? (source.paused ? "TXT paused" : pending ? "TXT pending" : source.handle.name) : "Sync TXT";
+      const label = source ? (source.paused ? T("TXT paused") : pending ? T("TXT pending") : source.handle.name) : T("Sync TXT");
       if (button.textContent !== label) button.textContent = label;
       button.classList.toggle("is-active", !!source && !source.paused);
       button.disabled = !sources.has(id);
-      button.title = source ? `${source.handle.name}: ${source.paused || (pending ? "TypeR edits waiting to save" : source.twoWay ? "two-way sync; edits save automatically" : "read-only sync")}. Click to manage TXT sync.` : "Choose a TXT file to sync into this script tab";
+      button.title = source ? source.handle.name + " · " + (source.paused || (pending ? T("TXT pending") : syncMode(source))) : T("Sync TXT");
       button.setAttribute("aria-label", button.title);
     };
     const persist = async (id, source) => {
@@ -108,7 +107,7 @@
       saved.folder = folder;
       sources.set(id, saved.handle || folder ? saved : null);
       update();
-      try { await persist(id, saved); } catch (error) { notice("Could not remember the work folder: " + error.message); }
+      try { await persist(id, saved); } catch (error) { syncError(error); }
     };
     psdSync.folderPicker = () => {
       const id = store.getState().currentTabId;
@@ -132,7 +131,7 @@
       if (!current(id, source)) return;
       const textBefore = normalize(before.text || "");
       if (!force && !save && !source.twoWay && textBefore !== source.text) {
-        source.paused = "script edited in TypeR; reload explicitly to replace it";
+        source.paused = T("Edited in TypeR");
         update();
         return;
       }
@@ -145,7 +144,7 @@
       // Three-way comparison against the last common text: never silently choose a
       // winner when the file and panel have both changed.
       if (!force && textBefore !== source.text && text !== source.text && text !== textBefore && !save) {
-        source.paused = "file and TypeR both changed; choose Reload from file or Save TypeR to file";
+        source.paused = T("Both copies changed. Choose which one to keep.");
         update();
         return;
       }
@@ -157,7 +156,7 @@
         try {
           await writer.write(output);
           const latest = await source.handle.getFile();
-          if (await fileText(latest) !== raw) throw new Error("file changed while saving; choose Reload from file or Save TypeR to file");
+          if (await fileText(latest) !== raw) throw new Error(T("Both copies changed. Choose which one to keep."));
           if (!current(id, source) || normalize(store.getState().text || "") !== textBefore) {
             await writer.abort();
             return;
@@ -189,37 +188,36 @@
           : await source.handle.queryPermission({ mode });
         if (mode === "readwrite") source.needsWriteAccess = source.twoWay && permission !== "granted";
         if (permission !== "granted") throw new Error(source.needsWriteAccess
-          ? "two-way sync is paused until write access is granted"
-          : "file access is needed; choose the TXT file again");
+          ? T("Grant write access…")
+          : T("Choose TXT…"));
         await apply(id, source, force, save);
       } catch (error) {
         if (!linked(id, source)) return;
-        source.paused = error.message || "could not read the file";
+        source.paused = error.message || T("TXT paused");
         update();
-        if (force || save) notice("TXT sync: " + source.paused);
+        if ((force || save) && current(id, source)) notice(T("Sync TXT") + " · " + source.paused);
       } finally {
         source.running = false;
       }
     };
     const choose = async (id) => {
+      const previous = sources.get(id);
+      const before = store.getState().text || "";
       try {
-        const [handle] = await window.showOpenFilePicker({ multiple: false, excludeAcceptAllOption: true, types: [{ description: "Translation script", accept: { "text/plain": [".txt"] } }] });
+        const [handle] = await window.showOpenFilePicker({ multiple: false, excludeAcceptAllOption: true, types: [{ description: "TXT", accept: { "text/plain": [".txt"] } }] });
         if (disposed || store.getState().currentTabId !== id) return;
-        const previous = sources.get(id);
+        // A failed or interrupted import must leave the previous link intact.
+        // Automatic writes are a per-file choice, never inherited by a new TXT.
         const sameFile = previous?.handle && await handle.isSameEntry(previous.handle);
-        if (disposed || store.getState().currentTabId !== id) return;
-        const linkId = sameFile ? previous.linkId : crypto.randomUUID();
-        const source = { handle, text: normalize(store.getState().text || ""), linkId, folder: sources.get(id)?.folder, twoWay: !!previous?.twoWay };
+        const text = normalize(await fileText(await handle.getFile()));
+        if (!current(id, previous) || (store.getState().text || "") !== before || previous?.running) return;
+        const source = { handle, text, linkId: sameFile ? previous.linkId : crypto.randomUUID(), folder: previous?.folder, twoWay: !!(sameFile && previous.twoWay) };
         sources.set(id, source);
-        // Import the new file before allowing automatic writes to it.
-        await read(id, source, true);
-        if (source.twoWay && !source.paused && current(id, source)) {
-          await handle.requestPermission({ mode: "readwrite" }).catch(() => {});
-          await read(id, source);
-        }
-        if (linked(id, source)) await persist(id, source);
+        if (text !== before) store.dispatch({ type: "setText", text });
+        update();
+        await persist(id, source);
       } catch (error) {
-        if (error.name !== "AbortError") notice("Could not link TXT: " + error.message);
+        if (error.name !== "AbortError") syncError(error);
       }
       update();
     };
@@ -229,7 +227,7 @@
         if (!current(id, source)) return;
         await changeFolder(id, folder);
       } catch (error) {
-        if (error.name !== "AbortError") notice("Could not link work folder: " + error.message);
+        if (error.name !== "AbortError") syncError(error);
       }
     };
     button.onclick = () => {
@@ -239,14 +237,16 @@
       dialog = document.createElement("dialog");
       dialog.dataset.tab = String(id);
       dialog.style.cssText = "background:#302e2e;color:#eee;border:1px solid #777;border-radius:6px;padding:18px;max-width:320px;font:13px sans-serif";
-      const title = document.createElement("strong"); title.textContent = "Sync TXT";
+      const title = document.createElement("strong"); title.textContent = T("Sync TXT");
       const description = document.createElement("p");
-      description.textContent = source ? `${source.handle.name}: ${source.paused || (source.twoWay ? "two-way sync; TypeR edits save automatically" : "read-only sync")}. Reload replaces this tab's text with the file. Save TypeR to file replaces the file with this tab's text.` : "Choose en.txt or another TXT file. Its contents replace this tab's script. Enable two-way sync to save TypeR edits back automatically; if both copies change, sync pauses so you can choose which to keep.";
+      description.textContent = source
+        ? [source.handle.name, source.paused || syncMode(source), T("Reload replaces the tab. Save replaces the file.")].join(" · ")
+        : T("The selected file replaces the text in this tab.");
       dialog.append(title, description);
       const close = () => { dialog?.remove(); dialog = null; };
       const action = (label, run) => {
         const control = document.createElement("button");
-        control.textContent = label; control.style.cssText = "margin:4px;padding:5px 8px";
+        control.textContent = T(label); control.style.cssText = "margin:4px;padding:5px 8px";
         control.onclick = () => { close(); if (store.getState().currentTabId === id) run(); };
         dialog.appendChild(control);
       };
@@ -256,41 +256,41 @@
         action("Save TypeR to file", () => read(id, source, false, true));
         if (source.needsWriteAccess) action("Grant write access…", async () => {
           try {
-            if (await source.handle.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("write access was not granted");
+            if (await source.handle.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error(T("Grant write access…"));
             if (current(id, source)) await read(id, source);
-          } catch (error) { notice("TXT sync: " + error.message); }
+          } catch (error) { syncError(error); }
         });
         action(source.twoWay ? "Disable two-way sync" : "Enable two-way sync", async () => {
           try {
             const enabled = !source.twoWay;
-            if (enabled && await source.handle.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("write access was not granted");
+            if (enabled && await source.handle.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error(T("Grant write access…"));
             if (!current(id, source) || source.running) return;
             source.twoWay = enabled;
             source.paused = null;
             source.needsWriteAccess = false;
+            update();
             await persist(id, source);
             await read(id, source);
-          } catch (error) { notice("TXT sync: " + error.message); }
+          } catch (error) { syncError(error); }
           update();
         });
         action("Disconnect", () => {
           const saved = source.folder ? { folder: source.folder } : null;
           sources.set(id, saved);
           update();
-          persist(id, saved).catch(() => notice("Could not save TXT disconnection."));
+          persist(id, saved).catch(() => notice(T("TXT paused")));
         });
       }
       const folder = sources.get(id)?.folder;
       if (folder || (source && typeof window.parent.showDirectoryPicker === "function")) {
         const status = document.createElement("p");
-        status.textContent = folder ? `Work folder: ${folder.name}` : "Link a work folder to switch to its pages with this tab.";
+        status.textContent = folder ? T("Work folder") + ": " + folder.name : T("Work folder");
         dialog.appendChild(status);
         if (source && typeof window.parent.showDirectoryPicker === "function") {
           action(folder ? "Change work folder…" : "Link work folder…", () => chooseWorkFolder(id, source));
         }
         if (folder) action("Unlink work folder", () => changeFolder(id, undefined));
       }
-      window.TypeRChapterChat?.(dialog, storagePath, id, async () => { await load(id); return getSource(id); });
       action("Close", () => {});
       dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
       document.body.appendChild(dialog);
@@ -316,7 +316,6 @@
       clearInterval(timer);
       observer.disconnect();
       unsubscribe();
-      disposeRefine?.();
       button.remove();
       dialog?.remove();
     };

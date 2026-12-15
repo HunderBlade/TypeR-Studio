@@ -30,6 +30,11 @@ const launch = async () => {
   });
   page = await app.firstWindow();
   await page.waitForFunction(() => document.querySelector("dialog.onboard[open]") || window.TypeRApp?.booted, null, { timeout: 45000 });
+  if (await page.evaluate(() => window.TYPER_I18N.lang !== "en")) {
+    await page.evaluate(() => localStorage.setItem("typer-lang", "en"));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector("dialog.onboard[open]") || window.TypeRApp?.booted, null, { timeout: 45000 });
+  }
   if (await page.$("dialog.onboard[open]")) await page.click("dialog.onboard .onboard__skip");
   await page.waitForFunction(() => window.TypeRApp?.booted, null, { timeout: 45000 });
   // Reload once so the store probe is installed even on very fast startups.
@@ -84,7 +89,7 @@ const waitFile = async expected => {
 };
 const manage = async label => {
   await frame.click('[data-tour="sync-txt"]');
-  await frame.getByRole("button", { name: label, exact: true }).click();
+  await frame.locator("dialog[open]").getByRole("button", { name: label, exact: true }).click();
 };
 const waitForWorkPage = (marker, name, images) => page.waitForFunction(({ marker, name, images }) => {
   const panel = document.querySelector('iframe').contentWindow;
@@ -359,24 +364,34 @@ const linkWorkFolder = async (folder, script, marker, psdFirst) => {
     };
     await pickReplacement(replacement, true);
     await waitText(replacementText);
-    await frame.waitForFunction(() => document.querySelector('[data-tour="sync-txt"]').textContent === "TXT paused");
-    assert.match(await frame.locator('[data-tour="sync-txt"]').getAttribute("title"), /write access/);
+    await frame.click('[data-tour="sync-txt"]');
+    await frame.getByRole("button", { name: "Enable two-way sync", exact: true }).waitFor();
+    await frame.getByRole("button", { name: "Close", exact: true }).click();
     const replacementEdit = replacementText.replace("different", "revised");
     await frame.evaluate(text => window.testStore.dispatch({ type: "setText", text }), replacementEdit);
+    await frame.waitForFunction(() => document.querySelector('[data-tour="sync-txt"]').textContent === "TXT paused");
     assert.equal(fs.readFileSync(replacement, "utf8"), replacementText);
     await frame.evaluate(() => window.allowReplacementWrites());
-    await manage("Grant write access…");
+    await manage("Enable two-way sync");
     await frame.waitForFunction(() => document.querySelector('[data-tour="sync-txt"]').textContent === "replacement.txt");
     assert.equal(fs.readFileSync(replacement, "utf8"), replacementEdit);
     assert.equal(fs.readFileSync(file, "utf8"), changed);
+    const invalid = path.join(work, "invalid.txt");
+    fs.writeFileSync(invalid, Buffer.from([255, 254, 1]));
+    await pickReplacement(invalid);
+    await frame.waitForTimeout(1200);
+    assert.equal(await text(), replacementEdit);
+    assert.equal(await frame.locator('[data-tour="sync-txt"]').textContent(), "replacement.txt");
+    assert.deepEqual(fs.readFileSync(invalid), Buffer.from([255, 254, 1]));
     await pickReplacement(file);
     await waitText(changed);
+    await manage("Enable two-way sync");
     const textAfterRelink = changed.replace("Saved outside TypeR!", "Saved after relinking!");
     await frame.evaluate(text => window.testStore.dispatch({ type: "setText", text }), textAfterRelink);
     await waitFile(textAfterRelink);
     fs.writeFileSync(file, changed);
     await waitText(changed);
-    console.log("ok changed TXT files keep two-way sync, show missing write access, and write only to the active file");
+    console.log("ok replacement files require opt-in and failed imports keep the old link");
   }
 
   await frame.evaluate(() => { window.showOpenFilePicker = async () => { throw new DOMException("Cancelled", "AbortError"); }; });
@@ -401,7 +416,6 @@ const linkWorkFolder = async (folder, script, marker, psdFirst) => {
   await waitText(changed);
   console.log("ok read-only mode still protects the source file");
   await frame.click('[data-tour="sync-txt"]');
-  await page.screenshot({ path: path.join(DESKTOP, "dist", "script-sync-preview.png") });
   await frame.getByRole("button", { name: "Close", exact: true }).click();
   await manage("Disconnect");
   await frame.waitForFunction(() => document.querySelector('[data-tour="sync-txt"]').textContent === "Sync TXT");
