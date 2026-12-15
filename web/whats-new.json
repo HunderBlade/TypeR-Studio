@@ -1,4 +1,5 @@
 {"notes": [
+  {"id":"69a1bc2e3d69","at":"2026-12-15T21:58:47+01:00","kind":"feat","text":"Switch between Grayscale and RGB Color in Image > Mode","lang":{"fr":"Passez des niveaux de gris aux couleurs RVB et inversement dans Image > Mode"}},
   {"id":"7073176daedb","at":"2026-12-15T17:29:48+01:00","kind":"feat","text":"Export a whole chapter on mobile, including closed pages","lang":{"fr":"Sur mobile, exportez tout le chapitre, y compris les pages fermées"}},
   {"id":"a8bf09de0aba","at":"2026-12-15T17:29:46+01:00","kind":"feat","text":"Pin favourite tools and use Focus mode on phones and tablets","lang":{"fr":"Sur téléphone et tablette, épinglez vos outils favoris et activez le Mode immersif"}},
   {"id":"8fb065dd1341","at":"2026-12-15T17:29:27+01:00","kind":"feat","text":"Right-click TypeR panel buttons for quick actions","lang":{"fr":"Un clic droit sur les boutons du panneau TypeR donne accès aux actions rapides"}},
@@ -147,6 +148,5 @@
   {"id":"e6de4e2cf96a","at":"2026-11-25T09:22:54+01:00","kind":"fix","text":"On very large pages, moving the cursor in a text or dragging a selection no longer lags","lang":{"fr":"Sur les très grandes pages, déplacer le curseur dans un texte ou tracer une sélection ne ralentit plus"}},
   {"id":"c1a9ef49fc64","at":"2026-11-25T09:22:54+01:00","kind":"fix","text":"With a long chapter open, the app no longer slows down while it keeps its pages for the next launch","lang":{"fr":"Avec un long chapitre ouvert, l'app ne ralentit plus pendant qu'elle garde ses pages pour la prochaine ouverture"}},
   {"id":"ce9fa2ae2867","at":"2026-11-25T09:22:54+01:00","kind":"fix","text":"Free Transform starts at once and follows the pointer on very large pages","lang":{"fr":"La Transformation manuelle démarre aussitôt et suit le pointeur sur les très grandes pages"}},
-  {"id":"4c5805916a30","at":"2026-11-25T09:22:54+01:00","kind":"fix","text":"Very large pages no longer lag when a layer is nudged, restyled or hidden, or a step is undone","lang":{"fr":"Les très grandes pages ne ralentissent plus quand on déplace un calque aux flèches, qu'on change son style, qu'on le masque ou qu'on annule une étape"}},
-  {"id":"b37ba2ad5c64","at":"2026-11-25T09:05:02+01:00","kind":"fix","text":"The Custom image theme of the TypeR panel takes a picture and keeps it","lang":{"fr":"Le thème Image personnalisée du panneau TypeR prend une image et la garde"}}
+  {"id":"4c5805916a30","at":"2026-11-25T09:22:54+01:00","kind":"fix","text":"Very large pages no longer lag when a layer is nudged, restyled or hidden, or a step is undone","lang":{"fr":"Les très grandes pages ne ralentissent plus quand on déplace un calque aux flèches, qu'on change son style, qu'on le masque ou qu'on annule une étape"}}
 ]}
