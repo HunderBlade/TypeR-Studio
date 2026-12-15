@@ -102,6 +102,29 @@
   // covers becomes a margin, and the page is put back at the top
   const followKeyboard = () => {
     if (!viewport) return;
+    // A native dialog is centred in the layout viewport, which extends
+    // under the iOS keyboard. Track the visible rectangle independently
+    // of the canvas (iOS can also pan the viewport to the focused field).
+    const height = Math.round(viewport.height);
+    const top = Math.max(0, Math.round(viewport.offsetTop));
+    root.style.setProperty("--visible-h", height + "px");
+    root.style.setProperty("--visible-y", top + "px");
+    root.classList.toggle("short-viewport", height < 290);
+    root.classList.toggle("dialog-keyboard", window.innerHeight - height > 100);
+    const modal = document.querySelector("dialog.modal--form[open]");
+    const input = document.activeElement;
+    if (Shell.touch && modal?.contains(input) && input.matches("input, textarea, select")) {
+      requestAnimationFrame(() => {
+        if (input !== document.activeElement || !modal.open) return;
+        const scroller = input.closest(".settings__pane, .modal__body");
+        if (!scroller) return;
+        const rect = input.getBoundingClientRect();
+        const bounds = scroller.getBoundingClientRect();
+        if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+          scroller.scrollTop += rect.top - bounds.top - Math.max(0, (bounds.height - rect.height) / 2);
+        }
+      });
+    }
     const covered = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
     const keyboard = covered > 100 ? covered : 0;
     if (viewport.offsetTop && !Shell.keyboard && !keyboard) window.scrollTo(0, 0);
@@ -116,6 +139,7 @@
   window.addEventListener("resize", refresh);
   coarse.addEventListener("change", refresh);
   if (viewport) {
+    followKeyboard();
     viewport.addEventListener("resize", followKeyboard);
     viewport.addEventListener("scroll", () => {
       if (Shell.touch && viewport.offsetTop) window.scrollTo(0, 0);

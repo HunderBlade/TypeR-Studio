@@ -1,23 +1,32 @@
 // Detect Text and Remove Text: the page, without its texts, goes to a text detection model
-// (Temizle, by Safi Çizgi), which answers with where the letters are. That becomes a selection;
+// (Moji, TypeR's own, or SafInk on this device, Moji on TypeR's server, or SafInk via Temizle), which answers with where the letters are. That becomes a selection;
 // Remove Text then splits it into its areas, paints those on a plain background (one colour or a
 // smooth shading) back itself and has Generative Fill redraw only those over the art (app.js does
 // the asking and the showing).
 //
 // No key: each install gets its own anonymous token from the service (/v1/device), so each
-// person has their own limit. On for everyone: `typer.web.textmask` in localStorage can hold
+// person has their own limit. The engine is asked once, before the first detection (`chosen`).
+// On for everyone: `typer.web.textmask` in localStorage can hold
 // { on: false } to hide it on a device, and { confidence } (0.05 to 0.95, lower catches more). For
-// tests, { url } sends the pages through a relay instead (scripts/text-mask-proxy.js).
+// tests, { url } sends the pages through a relay instead (scripts/text-mask-proxy.js), and
+// { typerUrl } asks another TypeR server (detect-server/).
 (function () {
   "use strict";
 
   const STORE = "typer.web.textmask";
   const STORE_DEVICE = "typer.web.textmask.device";
+  const STORE_INSTALL = "typer.web.textmask.install";
   const API = "https://temizle.saficizgi.com";
+  const TYPER_API = "https://detect.hayasaku.fr";
   // The service takes up to 15 MB a page
   const MAX_BYTES = 14.5e6;
   const DEFAULT_CONFIDENCE = 0.2;
+  const TYPER_CONFIDENCE = 0.35;
 
+  const engines = ["typer", "typer-online", "safink", "online"];
+  // Those that sort the text by type
+  const typed = (engine) => engine === "typer" || engine === "typer-online";
+  const session = {};
   const load = () => {
     let saved = {};
     try {
@@ -25,9 +34,12 @@
     } catch (error) {
       saved = {};
     }
+    saved = { ...saved, ...session };
+    const engine = engines.includes(saved.engine) ? saved.engine : saved.local === true ? "safink" : "typer";
+    const types = [true, true, true, false].map((fallback, i) => typeof saved.types?.[i] === "boolean" ? saved.types[i] : fallback);
     const url = typeof saved.url === "string" && /^https?:\/\//.test(saved.url.trim()) ? saved.url.trim().replace(/\/+$/, "") : "";
     const confidence = Number.isFinite(saved.confidence) ? Math.min(0.95, Math.max(0.05, saved.confidence)) : DEFAULT_CONFIDENCE;
-    return { on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, confidence };
+    return { engine, chosen: saved.chosen === true || (engine === "typer" && Boolean(window.TypeRMobile)), types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
   };
   const enabled = () => load().on;
 
@@ -132,10 +144,149 @@
 
   // Where the letters are on `page` ({ data: RGBA, width, height }): one byte a pixel over the
   // page, 1 on a letter. Resolves with { mask, count, seconds }.
-  const detect = async (page, { signal, confidence } = {}) => {
+  // Serialize single-page and batch requests so cancelling one never stops another.
+  let worker = null, workerEngine;
+  let idleTimer;
+  let queue = Promise.resolve();
+  const release = () => {
+    if (worker) worker.terminate();
+    worker = null;
+  };
+  const detectLocal = (page, engine, confidence, signal, progress) => {
+    const job = queue.then(() => new Promise((resolve, reject) => {
+      if (signal) signal.throwIfAborted();
+      clearTimeout(idleTimer);
+      if (workerEngine !== engine) release();
+      workerEngine = engine;
+      if (!worker) worker = new Worker("textmask-worker.js", { name: engine });
+      const abort = () => fail(signal.reason);
+      const finish = () => {
+        if (signal) signal.removeEventListener("abort", abort);
+        worker.onmessage = worker.onerror = null;
+      };
+      const fail = (error) => {
+        finish();
+        release();
+        reject(error);
+      };
+      if (signal) signal.addEventListener("abort", abort, { once: true });
+      worker.onerror = (event) => fail(new TextMaskError("local", event.message));
+      worker.onmessage = ({ data }) => {
+        if (data.progress) {
+          if (progress) progress(data.progress);
+          return;
+        }
+        if (data.error) return fail(new TextMaskError(data.kind || "local", data.error, data.retry));
+        finish();
+        idleTimer = setTimeout(release, 60000);
+        resolve(data);
+      };
+      // The editor keeps its own pixels for selection refinement.
+      try {
+        const data = new Uint8ClampedArray(page.data);
+        const online = engine === "typer-online" ? { api: load().typerUrl, install: installId() } : {};
+        worker.postMessage({ data, width: page.width, height: page.height, referenceSize: page.referenceSize, confidence, ...online }, [data.buffer]);
+      } catch (error) {
+        fail(error);
+      }
+    }));
+    queue = job.catch(() => {});
+    return job;
+  };
+
+  // Who asks, for the server's limits: a number drawn once, which says nothing else
+  let install = "";
+  const installId = () => {
+    try {
+      install = install || window.localStorage.getItem(STORE_INSTALL) || newInstall();
+      window.localStorage.setItem(STORE_INSTALL, install);
+    } catch (error) {
+      install = install || newInstall();
+    }
+    return install;
+  };
+  // On TypeR's server, or on this device when it refuses or can't be reached: then for a minute
+  // at least, so a chapter doesn't go back and forth between the two.
+  let onlineAgain = 0;
+  const detectOnline = async (page, confidence, signal, progress) => {
+    let fellBack = false;
+    if (Date.now() >= onlineAgain) {
+      try {
+        return await detectLocal(page, "typer-online", confidence, signal, progress);
+      } catch (error) {
+        if (signal && signal.aborted) throw error;
+        console.warn("TypeR web: the online text detection didn't answer, this device does it", error);
+        onlineAgain = Date.now() + Math.max(60, error.retry || 0) * 1000;
+        fellBack = true;
+      }
+    }
+    return { ...await detectLocal(page, "typer", confidence, signal, progress), fellBack };
+  };
+
+  // Only this crop can reach a worker or a remote encoder. Keep the original
+  // selection separately so history never needs to hold on to the RGBA copy.
+  const cropPage = (page, { left, top, width, height, mask }) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      const start = ((top + y) * page.width + left) * 4;
+      data.set(page.data.subarray(start, start + width * 4), y * width * 4);
+    }
+    if (mask) {
+      for (let i = 0; i < mask.length; i++) if (!mask[i]) data.fill(255, i * 4, i * 4 + 4);
+    }
+    const referenceSize = Math.min(Math.max(page.width, page.height), Math.round(1.45 * Math.min(page.width, page.height)));
+    return { data, width, height, referenceSize };
+  };
+
+  // Masks are local to the crop, or to a block within it. Clip before growth
+  // so a letter in a hole cannot seed a selection just outside that hole.
+  const clip = (mask, scope, x = 0, y = 0, stride = scope?.width) => {
+    if (scope?.mask) {
+      for (let row = 0; row * stride < mask.length; row++) {
+        const offset = (y + row) * scope.width + x;
+        for (let i = 0; i < stride; i++) mask[row * stride + i] &= scope.mask[offset + i];
+      }
+    }
+    return mask;
+  };
+  const pageMask = (page, local, { left, top, width, height }) => {
+    const full = new Uint8Array(page.width * page.height);
+    for (let y = 0; y < height; y++) full.set(local.subarray(y * width, (y + 1) * width), (y + top) * page.width + left);
+    return full;
+  };
+
+  const detect = async (original, { signal, confidence, engine = load().engine, progress, grow = 0, link, scope } = {}) => {
+    const page = scope ? cropPage(original, scope) : original;
     const config = load();
+    const wanted = typed(engine) ? TYPER_CONFIDENCE : Number.isFinite(confidence) ? confidence : config.confidence;
+    const result = engine === "online" ? await detectRemote(page, config, wanted, signal)
+      : await (engine === "typer-online" ? detectOnline(page, wanted, signal, progress) : detectLocal(page, engine, wanted, signal, progress));
+    if (result.blocks) {
+      result.blocks = prepareBlocks(page, result.blocks, grow, scope);
+      if (scope) result.count = result.blocks.length;
+      return result;
+    }
+    clip(result.mask, scope);
+    try {
+      ellipses(result.mask, page.data, page.width, page.height);
+    } catch (error) {
+      console.warn("TypeR web: the dots of the page could not be looked for", error);
+    }
+    if (scope) {
+      // Split and measure the cropped pixels before returning to document coordinates.
+      const { width, height } = page;
+      const core = clip(result.mask, scope);
+      const grown = clip(dilate(core, width, height, grow), scope);
+      const areas = areasOf(grown, page.data, width, height, link, grow);
+      result.summary = { count: areas.length, plain: areas.filter((area) => area.plain).length };
+      result.grown = pageMask(original, grown, scope);
+      result.mask = pageMask(original, core, scope);
+    }
+    return result;
+  };
+
+  const detectRemote = async (page, config, wanted, signal) => {
     const blob = await encode(page);
-    const wanted = Number.isFinite(confidence) ? confidence : config.confidence;
     // A relay adds its own key; the service itself takes this install's token
     const send = async (renew) => {
       const form = new FormData();
@@ -183,10 +334,151 @@
     return { mask, count: count === null ? null : Number(count), seconds: seconds === null ? null : Number(seconds) };
   };
 
+  /* --------------------------- the dots the model leaves --------------------------- */
+
+  // A balloon that only says "……" is often not seen as text by the model: its dots are found
+  // here, by what they are. Small dark marks about as wide as tall, three to twelve of the same
+  // size in a row or a column, evenly spaced, alone on a light background: nothing dark beside
+  // the row (a tone's dots have neighbours all around, a dotted line goes on). Their pixels are
+  // added to `mask` (one byte a pixel), which is returned; `rgba`, the page.
+  const DARK = 128;
+  const ellipses = (mask, rgba, w, h) => {
+    const size = w * h;
+    if (!rgba || rgba.length < size * 4 || mask.length !== size) return mask;
+    // A dot's size goes with the page's: its long side, but not a webtoon's strip, many screens
+    // long with letters no larger
+    const side = Math.min(Math.max(w, h), Math.min(w, h) * 1.5);
+    const least = Math.max(2, Math.round(side * 0.0012));
+    const most = Math.max(8, Math.round(side * 0.012));
+    const lum = (i) => rgba[i * 4] * 0.299 + rgba[i * 4 + 1] * 0.587 + rgba[i * 4 + 2] * 0.114;
+    const dark = new Uint8Array(size);
+    for (let i = 0; i < size; i++) dark[i] = lum(i) < DARK ? 1 : 0;
+    // The dark marks, each with its number; only the small ones are kept as dots
+    const label = new Int32Array(size);
+    const stack = new Int32Array(size);
+    const dots = [];
+    let next = 0;
+    for (let start = 0; start < size; start++) {
+      if (!dark[start] || label[start]) continue;
+      next += 1;
+      let top = 0;
+      let count = 0;
+      let x0 = w;
+      let y0 = h;
+      let x1 = -1;
+      let y1 = -1;
+      stack[top++] = start;
+      label[start] = next;
+      while (top) {
+        const i = stack[--top];
+        const x = i % w;
+        const y = (i - x) / w;
+        count++;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        const ya = y > 0 ? y - 1 : 0;
+        const yb = y < h - 1 ? y + 1 : y;
+        const xa = x > 0 ? x - 1 : 0;
+        const xb = x < w - 1 ? x + 1 : x;
+        for (let ny = ya; ny <= yb; ny++) {
+          for (let nx = xa; nx <= xb; nx++) {
+            const n = ny * w + nx;
+            if (dark[n] && !label[n]) { label[n] = next; stack[top++] = n; }
+          }
+        }
+      }
+      const bw = x1 - x0 + 1;
+      const bh = y1 - y0 + 1;
+      if (bw < least || bh < least || bw > most || bh > most) continue;
+      if (bw > bh * 1.7 || bh > bw * 1.7 || count < bw * bh * 0.55) continue;
+      dots.push({ id: next, x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, d: (bw + bh) / 2 });
+    }
+    if (dots.length < 3) return mask;
+    // Nothing dark just beside a dot, across the row it would be in: most of a tone's dots stop here
+    const clear = (dot, row) => {
+      const reach = Math.ceil(dot.d * 1.5);
+      const left = row ? dot.x0 : Math.max(0, dot.x0 - reach);
+      const right = row ? dot.x1 : Math.min(w - 1, dot.x1 + reach);
+      const up = row ? Math.max(0, dot.y0 - reach) : dot.y0;
+      const down = row ? Math.min(h - 1, dot.y1 + reach) : dot.y1;
+      for (let y = up; y <= down; y++) {
+        for (let x = left; x <= right; x++) {
+          const i = y * w + x;
+          if (dark[i] && label[i] !== dot.id && !mask[i]) return false;
+        }
+      }
+      return true;
+    };
+    // Rows first, then columns (`u` along, `v` across)
+    const found = [];
+    const used = new Set();
+    [["cx", "cy"], ["cy", "cx"]].forEach(([u, v]) => {
+      const sorted = dots.filter((dot) => !used.has(dot.id) && clear(dot, u === "cx")).sort((a, b) => a[u] - b[u]);
+      const taken = new Set();
+      sorted.forEach((first, at) => {
+        if (taken.has(first.id)) return;
+        const chain = [first];
+        let step = 0;
+        for (let k = at + 1; k < sorted.length; k++) {
+          const last = chain[chain.length - 1];
+          const dot = sorted[k];
+          const gap = dot[u] - last[u];
+          if (gap > last.d * 3.5 || (step && gap > step * 1.3)) break;
+          if (taken.has(dot.id) || Math.abs(dot[v] - last[v]) > last.d * 0.35 || Math.abs(dot.d - last.d) > last.d * 0.35) continue;
+          if (gap < last.d * 1.15 || (step && gap < step * 0.7)) continue;
+          if (!step) step = gap;
+          chain.push(dot);
+        }
+        if (chain.length < 3 || chain.length > 12) return;
+        // Alone: around the row, only the light background, the row's own dots and text already found
+        const d = Math.max(...chain.map((dot) => dot.d));
+        const mine = new Set(chain.map((dot) => dot.id));
+        const left = Math.max(0, Math.floor(Math.min(...chain.map((dot) => dot.x0)) - (u === "cx" ? d : d * 1.5)));
+        const right = Math.min(w - 1, Math.ceil(Math.max(...chain.map((dot) => dot.x1)) + (u === "cx" ? d : d * 1.5)));
+        const up = Math.max(0, Math.floor(Math.min(...chain.map((dot) => dot.y0)) - (u === "cx" ? d * 1.5 : d)));
+        const down = Math.min(h - 1, Math.ceil(Math.max(...chain.map((dot) => dot.y1)) + (u === "cx" ? d * 1.5 : d)));
+        let around = 0;
+        let light = 0;
+        for (let y = up; y <= down; y++) {
+          for (let x = left; x <= right; x++) {
+            const i = y * w + x;
+            if (mask[i] || mine.has(label[i])) continue;
+            if (dark[i]) return;
+            around++;
+            if (lum(i) >= LIGHT) light++;
+          }
+        }
+        if (!around || light < around * 0.9) return;
+        chain.forEach((dot) => { taken.add(dot.id); used.add(dot.id); });
+        found.push(chain);
+      });
+    });
+    if (!found.length) return mask;
+    found.forEach((chain) => chain.forEach((dot) => {
+      for (let y = dot.y0; y <= dot.y1; y++) {
+        for (let x = dot.x0; x <= dot.x1; x++) if (label[y * w + x] === dot.id) mask[y * w + x] = 1;
+      }
+    }));
+    return mask;
+  };
+
   /* ------------------------------ the mask's areas ------------------------------ */
 
   // `mask` grown by `r` pixels each way (a square), one byte a pixel
-  const dilate = (mask, w, h, r) => {
+  const dilate = (mask, w, h, r, scope) => {
+    // One Generation adds a margin after detection, also when toggled later.
+    // Keep that margin inside the original selection, including its holes.
+    if (scope) {
+      const { left, top, width, height } = scope;
+      const local = new Uint8Array(width * height);
+      for (let y = 0; y < height; y++) {
+        const start = (top + y) * w + left;
+        local.set(mask.subarray(start, start + width), y * width);
+      }
+      return pageMask({ width: w, height: h }, clip(dilate(local, width, height, r), scope), scope);
+    }
     if (r <= 0) return mask.slice();
     const across = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
@@ -210,6 +502,144 @@
       }
     }
     return out;
+  };
+
+  // Keep fine punctuation on plain bubble backgrounds.
+  const letterMask = ({ data, width }, { left, top, right, bottom, type, mask: model }) => {
+    const w = right - left, h = bottom - top;
+    let ink = 0;
+    if (model?.length === w * h) {
+      for (const pixel of model) ink += pixel;
+    }
+    const usable = ink >= w * h * 0.005 && ink < w * h * 0.95;
+    if (usable && type !== 0) return model;
+    const bins = new Uint32Array(4096);
+    let peak = 0, background = 0, samples = 0;
+    const at = (x, y) => 4 * ((top + y) * width + left + x);
+    const sample = (p) => {
+      const key = (data[p] >> 4) * 256 + (data[p + 1] >> 4) * 16 + (data[p + 2] >> 4);
+      samples++;
+      if (++bins[key] > peak) {
+        peak = bins[key];
+        background = p;
+      }
+    };
+    for (let x = 0; x < w; x++) { sample(at(x, 0)); sample(at(x, h - 1)); }
+    for (let y = 0; y < h; y++) { sample(at(0, y)); sample(at(w - 1, y)); }
+    const distance = (a, b) => Math.max(Math.abs(data[a] - data[b]), Math.abs(data[a + 1] - data[b + 1]), Math.abs(data[a + 2] - data[b + 2]));
+    const plain = peak > samples * 0.56;
+    if (usable && !plain) return model;
+    const mask = new Uint8Array(w * h);
+    const r = Math.max(2, Math.min(7, Math.round(Math.min(w, h) / 24)));
+    let count = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = at(x, y);
+        const ink = plain ? distance(p, background) > 32 : Math.max(
+          distance(p, at(Math.max(0, x - r), y)), distance(p, at(Math.min(w - 1, x + r), y)),
+          distance(p, at(x, Math.max(0, y - r))), distance(p, at(x, Math.min(h - 1, y + r)))
+        ) > 72;
+        if (ink) { mask[y * w + x] = 1; count++; }
+      }
+    }
+    if (count < mask.length * (plain ? 0.012 : 0.065)) return mask.fill(1);
+    // Much more than the letters: art caught in the box. The model misses some dots of a lone ellipsis.
+    if (plain) return usable && ink > w * h * 0.1 && count > 1.5 * ink ? model : mask;
+    // Fill short runs enclosed by edges in two directions, without spanning
+    // long spaces between lines or the empty corners of diagonal lettering.
+    const enclosed = new Uint8Array(mask.length);
+    const bridge = (start, step, n) => {
+      let last = -1;
+      for (let i = 0; i < n; i++) {
+        if (!mask[start + i * step]) continue;
+        if (last >= 0 && i - last <= 5 * r) {
+          for (let j = last + 1; j < i; j++) enclosed[start + j * step]++;
+        }
+        last = i;
+      }
+    };
+    for (let y = 0; y < h; y++) bridge(y * w, 1, w);
+    for (let x = 0; x < w; x++) bridge(x, w, h);
+    for (let i = 0; i < mask.length; i++) if (enclosed[i] === 2) mask[i] = 1;
+    return mask;
+  };
+
+  // Follow a white outline that crosses the inner edge of the selection.
+  // Only extend short runs that end against darker art. A white page must
+  // not grow the whole selection, and extensions cannot seed other runs.
+  const outlineReach = 5;
+  const includeOutlines = (page, inner, x, y, w, h, scope) => {
+    const extended = inner.slice();
+    const white = (p) => page.data[p] >= 230 && page.data[p + 1] >= 230 && page.data[p + 2] >= 230;
+    const follow = (i, p, step, pixels, room) => {
+      if (room < 2 || inner[i + step] || !white(p)) return;
+      for (let n = 1; n <= Math.min(room, outlineReach + 1); n++) {
+        const q = p + n * pixels;
+        if (scope?.mask && !scope.mask[q / 4]) return;
+        if (white(q)) continue;
+        for (let k = 1; k < n; k++) extended[i + k * step] = 1;
+        return;
+      }
+    };
+    for (let row = 0; row < h; row++) {
+      for (let col = 0; col < w; col++) {
+        const i = row * w + col;
+        if (!inner[i]) continue;
+        const p = ((y + row) * page.width + x + col) * 4;
+        follow(i, p, -1, -4, col);
+        follow(i, p, 1, 4, w - col - 1);
+        follow(i, p, -w, -4 * page.width, row);
+        follow(i, p, w, 4 * page.width, h - row - 1);
+      }
+    }
+    return extended;
+  };
+
+  // Keep the grown masks cropped, including their fringe beyond the box.
+  const prepareBlocks = (page, blocks, grow, scope) => blocks.map((box) => {
+    const outlined = grow > 2 && (box.type === 1 || box.type === 2);
+    const pad = grow + (outlined ? outlineReach : 0);
+    const x = Math.max(0, box.left - pad), y = Math.max(0, box.top - pad);
+    const w = Math.min(page.width, box.right + pad) - x, h = Math.min(page.height, box.bottom + pad) - y;
+    const stride = box.right - box.left;
+    // A bubble's fallback on a white background can fill the whole box. Reject
+    // predictions whose only strokes were in a hole before that refinement.
+    if (scope?.mask && box.mask?.includes(1) && !clip(box.mask, scope, box.left, box.top, stride).includes(1)) return null;
+    const letters = clip(letterMask(page, box), scope, box.left, box.top, stride);
+    if (scope && !letters.includes(1)) return null;
+    let mask = letters;
+    if (grow) {
+      const core = new Uint8Array(w * h);
+      for (let j = 0; j < box.bottom - box.top; j++) {
+        core.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
+      }
+      if (outlined) {
+        // Keep the two-pixel inward feather outside the last white pixel.
+        const inner = clip(dilate(core, w, h, grow - 2), scope, x, y, w);
+        mask = dilate(includeOutlines(page, inner, x, y, w, h, scope), w, h, 2);
+      } else {
+        mask = dilate(core, w, h, grow);
+      }
+      clip(mask, scope, x, y, w);
+    }
+    // Store both the clickable box and the clipped mask in page coordinates.
+    const dx = scope?.left || 0, dy = scope?.top || 0;
+    return { ...box, left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy,
+      x: x + dx, y: y + dy, w, h, mask };
+  }).filter(Boolean);
+  const correctBlock = (blocks, block, type) => type < 0
+    ? blocks.filter((b) => b !== block)
+    : blocks.map((b) => b === block ? { ...b, type } : b);
+  const combineBlocks = ({ width, height }, blocks, types) => {
+    const full = new Uint8Array(width * height);
+    for (const { type, x, y, w, h, mask } of blocks) {
+      if (!types[type]) continue;
+      for (let j = 0; j < h; j++) {
+        const row = (y + j) * width + x;
+        for (let i = 0; i < w; i++) full[row + i] |= mask[j * w + i];
+      }
+    }
+    return full;
   };
 
   // The areas of `mask`: the parts no further than `link` pixels apart go together (the letters
@@ -465,6 +895,65 @@
   // What comes from outside the area (an outline) may go deeper in than its edge, as long as it
   // keeps at least this many pixels from the letters
   const CLEAR = 3;
+
+  // Pale screentone can be mostly paper, especially next to a white text outline.
+  // Look across the entire band for small ink islands repeating at the same offset.
+  // Connected strokes (balloon borders, rules) and random scan dust don't count.
+  const hasTone = (at, count, use, line, bw, band, marks, queue) => {
+    marks.fill(0);
+    for (let s = 0; s < count; s++) if (!use[s] && !line[s]) marks[at[s]] = 1;
+    let dots = 0, pixels = 0;
+    const maxSize = Math.max(9, Math.round(band * band / 4));
+    for (let s = 0; s < count; s++) {
+      const start = at[s];
+      if (marks[start] !== 1) continue;
+      let size = 1;
+      queue[0] = start;
+      marks[start] = 0;
+      for (let head = 0; head < size; head++) {
+        const i = queue[head], x = i % bw;
+        for (let row = i - bw; row <= i + bw; row += bw) {
+          if (row < 0 || row >= marks.length) continue;
+          for (let n = row - (x > 0 ? 1 : 0); n <= row + (x + 1 < bw ? 1 : 0); n++) {
+            if (marks[n] !== 1) continue;
+            marks[n] = 0;
+            queue[size++] = n;
+          }
+        }
+      }
+      if (size > maxSize) continue;
+      dots++;
+      pixels += size;
+      for (let k = 0; k < size; k++) marks[queue[k]] = dots + 1;
+    }
+    if (dots < 8 || pixels < count * 0.015) return false;
+    let length = 0;
+    for (let s = 0; s < count; s++) if (marks[at[s]] > 1) queue[length++] = at[s];
+    // Require more than chance overlap. A screen tilted away from the axes
+    // may only repeat along a row after dozens of pixels. For those shorter
+    // diagonal offsets, require repetition in both perpendicular directions.
+    const needed = Math.max(6, Math.ceil(pixels * Math.max(0.18, pixels / count + 0.09)));
+    const repeats = (dx, dy) => {
+      let pairs = 0;
+      for (let k = 0; k < length; k++) {
+        const i = queue[k], x = i % bw + dx;
+        if (x < 0 || x >= bw) continue;
+        const other = marks[i + dy * bw + dx];
+        if (other > 1 && other !== marks[i] && ++pairs >= needed) return true;
+      }
+      return false;
+    };
+    for (let step = 3; step <= Math.min(16, band + 2); step++) {
+      if (repeats(step, 0) || repeats(0, step)) return true;
+    }
+    for (let dx = 2; dx <= Math.min(8, band + 2); dx++) {
+      for (let dy = 1; dy <= dx; dy++) {
+        if (repeats(dx, dy) && repeats(-dy, dx)) return true;
+        if (dy < dx && repeats(-dx, dy) && repeats(dy, dx)) return true;
+      }
+    }
+    return false;
+  };
 
   // The rules in a window of `bw` by `bh` pixels (see plainOf): what isn't the background (`off`)
   // in runs at least `long` pixels along a row or a column, no more than `thick` pixels across
@@ -835,6 +1324,9 @@
     if (!bg) return no;
     // Which samples it explains, in `use`
     judge(bg);
+    // Reuse the sample map and the free end of the flood queue. Its first
+    // inArea entries are still needed to find the inside edge below.
+    if (hasTone(at, count, use, line, bw, band, sampleAt, queue.subarray(inArea))) return no;
     // What comes up to the area without being the background (`use` tells, for the chosen one):
     // followed into the area through the pixels that aren't the background either, no deeper
     // than its edge (but see below). The area's pixels, each with how deep in it it is.
@@ -994,7 +1486,7 @@
   // painted, and only the rest, as one area, is left to the model. The parts are taken closer
   // and closer: first those a third of `link` apart, then, of those still not on a plain
   // background, those that don't touch (letters a few pixels from a word beside them).
-  const areasOf = (full, rgba, w, h, link, grow = 4) => {
+  const areasOf = (full, rgba, w, h, link, grow = 4, least = 12) => {
     const band = Math.max(6, grow + 3);
     const judge = (area) => {
       const whole = area.data;
@@ -1004,7 +1496,7 @@
     };
     const links = [...new Set([Math.max(1, Math.round(link / 3)), 1])];
     const areas = [];
-    split(full, w, h, link).forEach((area) => {
+    split(full, w, h, link, least).forEach((area) => {
       judge(area);
       if (area.plain) {
         areas.push(area);
@@ -1107,6 +1599,7 @@
     }
   };
   const checkHealth = () => {
+    if (load().engine !== "online") return;
     if (healthAsking) return healthAsking;
     clearTimeout(healthTimer);
     healthAsking = (async () => {
@@ -1138,7 +1631,31 @@
     });
   };
   // False only once the service has missed several times in a row
-  const available = () => health !== "down";
+  const available = () => load().engine !== "online" || health !== "down";
+  const save = (change) => {
+    Object.assign(session, change);
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(STORE)) || {};
+      delete saved.local;
+      window.localStorage.setItem(STORE, JSON.stringify({ ...saved, engine: load().engine, ...session }));
+    } catch (error) {
+      // Keep the choice for this session when storage is disabled.
+    }
+  };
+  const setEngine = (engine) => {
+    if (!engines.includes(engine)) return;
+    save({ engine, chosen: true });
+    onlineAgain = 0;
+    clearTimeout(healthTimer);
+    if (engine === "online" && watching) checkHealth();
+  };
+  const setTypes = (types) => save({ types: types.slice() });
+  // True once, where the model runs without a graphics card: the server is faster
+  const suggestsOnline = (found, engine) => {
+    if (engine !== "typer" || found.device !== "wasm" || load().suggested) return false;
+    save({ suggested: true });
+    return true;
+  };
 
-  window.TypeRTextMask = { API, load, enabled, available, watch, detect, dilate, split, textAreas, plainOf, areasOf, TextMaskError };
+  window.TypeRTextMask = { API, load, typed, setEngine, setTypes, suggestsOnline, correctBlock, combineBlocks, enabled, available, watch, detect, ellipses, dilate, split, textAreas, plainOf, areasOf, TextMaskError };
 })();

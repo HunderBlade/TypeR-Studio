@@ -3,3 +3,5 @@ dist/
 # Made from the site's files by scripts/build-content.js
 content/
 test-output/
+
+src/scroll.node

@@ -66,6 +66,8 @@ public class TypeRFilesPlugin extends Plugin {
     @Override
     public void load() {
         clear(new File(getContext().getCacheDir(), "typer-write"));
+        File[] staged = recovery().listFiles((dir, name) -> name.endsWith(".partial"));
+        if (staged != null) for (File folder : staged) clear(folder);
         getActivity()
             .getOnBackPressedDispatcher()
             .addCallback(
@@ -89,6 +91,7 @@ public class TypeRFilesPlugin extends Plugin {
     private static void clear(File folder) {
         File[] inside = folder.listFiles();
         if (inside != null) for (File file : inside) file.delete();
+        folder.delete();
     }
 
     private ContentResolver resolver() {
@@ -242,6 +245,7 @@ public class TypeRFilesPlugin extends Plugin {
         if (lower.endsWith(".psd") || lower.endsWith(".psb")) return "image/vnd.adobe.photoshop";
         if (lower.endsWith(".png")) return "image/png";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".tif") || lower.endsWith(".tiff")) return "image/tiff";
         if (lower.endsWith(".webp")) return "image/webp";
         if (lower.endsWith(".json")) return "application/json";
         if (lower.endsWith(".zip")) return "application/zip";
@@ -364,6 +368,37 @@ public class TypeRFilesPlugin extends Plugin {
         to.flush();
     }
 
+    private File recovery() {
+        return new File(getContext().getNoBackupFilesDir(), "TypeRRecovery");
+    }
+
+    @PluginMethod
+    public void recoveries(PluginCall call) {
+        JSArray entries = new JSArray();
+        File[] folders = recovery().listFiles();
+        if (folders != null) for (File folder : folders) {
+            if (!folder.getName().matches("[a-f0-9-]{36}")) continue;
+            File[] files = folder.listFiles();
+            if (files == null || files.length != 1) continue;
+            JSObject entry = new JSObject();
+            entry.put("id", folder.getName());
+            entry.put("name", files[0].getName());
+            entry.put("path", files[0].getAbsolutePath());
+            entries.put(entry);
+        }
+        JSObject answer = new JSObject();
+        answer.put("entries", entries);
+        call.resolve(answer);
+    }
+
+    @PluginMethod
+    public void recovered(PluginCall call) {
+        String id = call.getString("id", "");
+        if (!id.matches("[a-f0-9-]{36}")) { call.reject("Invalid id"); return; }
+        clear(new File(recovery(), id));
+        call.resolve();
+    }
+
     // The whole file is there before the document is touched. What the document held is set
     // aside first, and put back if the writing fails halfway.
     @PluginMethod
@@ -373,36 +408,49 @@ public class TypeRFilesPlugin extends Plugin {
             call.reject("No such write.");
             return;
         }
-        File backup = new File(writing.temporary.getPath() + ".before");
+        File folder = new File(recovery(), writing.temporary.getName());
+        File partial = new File(recovery(), folder.getName() + ".partial");
+        boolean retainBackup = false;
         try {
             writing.stream.close();
-            boolean kept = false;
-            try (InputStream from = resolver().openInputStream(writing.uri); OutputStream to = new FileOutputStream(backup)) {
-                if (from != null) {
-                    pour(from, to);
-                    kept = true;
-                }
-            } catch (IOException | SecurityException error) {
-                // A new, empty document, or one that can't be read back: nothing to set aside
+            JSObject original = facts(writing.uri);
+            String name = original.getString("name", "original").replace('/', '_');
+            File backup = new File(folder, name);
+            if (!partial.mkdirs()) throw new IOException("Cannot create backup");
+            File copy = new File(partial, name);
+            try (InputStream from = resolver().openInputStream(writing.uri); FileOutputStream to = new FileOutputStream(copy)) {
+                if (from == null) throw new IOException("Cannot read original");
+                pour(from, to);
+                to.getFD().sync();
             }
+            long expected = original.optLong("size", 0);
+            if (expected > 0 && copy.length() != expected) throw new IOException("Incomplete backup");
+            boolean kept = copy.length() > 0;
+            if (kept && !partial.renameTo(folder)) throw new IOException("Cannot keep backup");
+            retainBackup = kept;
             try (InputStream from = new FileInputStream(writing.temporary); OutputStream to = emptied(writing.uri)) {
                 pour(from, to);
-            } catch (IOException | SecurityException error) {
+            } catch (IOException | RuntimeException error) {
                 if (kept) {
                     try (InputStream from = new FileInputStream(backup); OutputStream to = emptied(writing.uri)) {
                         pour(from, to);
-                    } catch (IOException | SecurityException lost) {
-                        // The storage is gone: the page still holds the document
+                    } catch (IOException | RuntimeException lost) {
+                        error.addSuppressed(lost);
+                        throw error;
                     }
+                    retainBackup = false;
                 }
                 throw error;
             }
-            call.resolve(facts(writing.uri));
-        } catch (IOException | SecurityException error) {
+            JSObject written = facts(writing.uri);
+            retainBackup = false;
+            call.resolve(written);
+        } catch (IOException | RuntimeException error) {
             fail(call, error);
         } finally {
             writing.temporary.delete();
-            backup.delete();
+            clear(partial);
+            if (!retainBackup) clear(folder);
         }
     }
 
