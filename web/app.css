@@ -1750,6 +1750,11 @@ body.is-dragging-tool, body.is-dragging-tool * { cursor: grabbing !important; }
 .fxdlg__sub { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-top: 12px; border-top: 1px solid rgb(var(--tint-rgb) / 0.06); }
 .fxdlg__subname { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
 .fxdlg__add { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 5px; border-radius: 4px; background: var(--ui-2); color: var(--text); font-size: 12px; }
+.fxdlg.is-pattern.is-over-page::backdrop { cursor: move; touch-action: none; }
+.fxdlg__patterns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px; max-height: 100px; overflow: auto; }
+.fxdlg__tile { width: 40px; height: 40px; border-radius: 4px; border: 1px solid var(--line); }
+.fxdlg__tile[aria-pressed="true"], .fxdlg__tile:hover { outline: 2px solid var(--blue); outline-offset: 1px; }
+.fxdlg__fields > .fxdlg__add { grid-column: 1 / -1; justify-self: start; }
 .fxdlg__add:hover { background: var(--ui-3); }
 .fxdlg__add svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .fxdlg__more { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin: 2px 0 -4px -4px; padding: 3px 8px 3px 3px; border-radius: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }

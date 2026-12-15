@@ -13147,7 +13147,7 @@
     return next;
   };
   // Layer Style's items, in its dialog's order: the layer's own blending, then the effects
-  const FX_PANES = [["blending", "Blending"], ["stroke", "Stroke"], ["dropShadow", "Drop Shadow"], ["outerGlow", "Outer Glow"], ["innerShadow", "Inner Shadow"], ["innerGlow", "Inner Glow"], ["colorOverlay", "Colour Overlay"], ["gradientOverlay", "Gradient Overlay"]];
+  const FX_PANES = [["blending", "Blending"], ["stroke", "Stroke"], ["dropShadow", "Drop Shadow"], ["outerGlow", "Outer Glow"], ["innerShadow", "Inner Shadow"], ["innerGlow", "Inner Glow"], ["colorOverlay", "Colour Overlay"], ["gradientOverlay", "Gradient Overlay"], ["patternOverlay", "Pattern Overlay"]];
   const fxLabel = (name) => T((FX_PANES.find(([id]) => id === name) || [name, name])[1]);
   // What an effect starts from when it is turned on for a layer that doesn't have it, in Layer
   // Style or with the Character panel's Stroke: Photoshop's own, or those the user kept with
@@ -13182,7 +13182,32 @@
     return list.length ? `linear-gradient(to right, ${list.map((item) => `${item.c} ${Math.round(item.at * 1000) / 10}%`).join(", ")})` : "transparent";
   };
   // What an effect's swatch shows: its colour, or its gradient
+  const patternThumbs = new WeakMap();
+  const patternSwatch = (tile) => {
+    const picture = PS.patternOf(tile);
+    if (!picture) return "transparent";
+    if (patternThumbs.has(picture)) return patternThumbs.get(picture);
+    const { w, h, data } = picture;
+    const source = document.createElement("canvas");
+    source.width = w;
+    source.height = h;
+    const ctx = source.getContext("2d");
+    const pixels = ctx.createImageData(w, h);
+    pixels.data.set(data);
+    ctx.putImageData(pixels, 0, 0);
+    const thumb = document.createElement("canvas");
+    thumb.width = thumb.height = 48;
+    const draw = thumb.getContext("2d");
+    const scale = Math.min(1, 48 / Math.max(w, h));
+    draw.scale(scale, scale);
+    draw.fillStyle = draw.createPattern(source, "repeat");
+    draw.fillRect(0, 0, 48 / scale, 48 / scale);
+    const css = `url("${thumb.toDataURL()}") center`;
+    patternThumbs.set(picture, css);
+    return css;
+  };
   const fxSwatch = (name, fx) => {
+    if (name === "patternOverlay") return patternSwatch(fx.pattern);
     if (name === "gradientOverlay") return gradientCss(fx.stops, fx.reverse);
     const c = fx.color || { r: 0, g: 0, b: 0 };
     return `rgb(${c.r}, ${c.g}, ${c.b})`;
@@ -21931,6 +21956,7 @@
       FX_ITEMS.forEach(([name]) => {
         if (name === "blending") return;
         const fx = JSON.parse(JSON.stringify(shownOf(name)));
+        if (name === "patternOverlay") fx.pattern = PS.embedPattern(fx.pattern);
         delete fx.enabled;
         next[name] = fx;
       });
@@ -21964,7 +21990,7 @@
       pick.type = "button";
       pick.setAttribute("role", "tab");
       const glyph = make("span", "fxdlg__glyph", pick);
-      if (name === "colorOverlay" || name === "gradientOverlay") make("i", "fxdlg__swatch", glyph);
+      if (name === "colorOverlay" || name === "gradientOverlay" || name === "patternOverlay") make("i", "fxdlg__swatch", glyph);
       else glyph.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${FX_GLYPHS[name]}</svg>`;
       make("span", "fxdlg__name", pick, fxLabel(name));
       pick.addEventListener("click", () => choose(name));
@@ -22010,12 +22036,12 @@
       parent.appendChild(line);
       return line;
     };
-    const slider = (parent, label, given, [min, max, end, unit], apply) => {
+    const slider = (parent, label, given, [min, max, end, unit, start = min], apply) => {
       const value = Number(given) || 0;
       const key = {};
       const range = make("input");
       range.type = "range";
-      range.min = String(min);
+      range.min = String(start);
       range.max = String(end);
       range.step = "1";
       range.value = String(Math.min(value, end));
@@ -22463,10 +22489,87 @@
       return { styles };
     };
 
+    const tiles = new Map(PS.patternPresets.map((tile) => [tile.id, tile]));
+    for (const tile of doc.psd?.source?.patterns || []) {
+      if (!tiles.has(tile.id)) tiles.set(tile.id, { id: tile.id, name: tile.name });
+    }
+    for (const layer of doc.state.layers) {
+      const tile = layer.effects?.patternOverlay?.pattern;
+      if (tile) tiles.set(tile.id, tile);
+    }
+    const patternRows = (fx) => {
+      const name = "patternOverlay";
+      const strip = make("div", "fxdlg__patterns", fields);
+      tiles.set(fx.pattern.id, fx.pattern);
+      const select = (tile) => {
+        setFx(name, { pattern: tile });
+        for (const button of strip.querySelectorAll("[data-tile]")) button.setAttribute("aria-pressed", String(button.dataset.tile === tile.id));
+      };
+      for (const tile of tiles.values()) {
+        const button = make("button", "fxdlg__tile", strip);
+        button.type = "button";
+        button.dataset.tile = tile.id;
+        button.title = tile.name || tile.id;
+        button.setAttribute("aria-label", button.title);
+        button.setAttribute("aria-pressed", String(tile.id === fx.pattern.id));
+        button.style.background = patternSwatch(tile);
+        button.addEventListener("click", () => select(tile));
+      }
+      const add = make("button", "fxdlg__add", strip, T("Import…"));
+      add.type = "button";
+      const file = make("input", "", strip);
+      file.type = "file";
+      file.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp";
+      file.hidden = true;
+      add.addEventListener("click", () => file.click());
+      file.addEventListener("change", async () => {
+        const image = file.files[0];
+        if (!image) return;
+        file.value = "";
+        let bitmap;
+        try {
+          bitmap = await createImageBitmap(image);
+          if (!strip.isConnected || app.doc !== doc) return;
+          const { width: w, height: h } = bitmap;
+          if (w * h > 2048 * 2048 || Math.max(w, h) > 16384) return toast(T("This area is too large for a pattern."));
+          const canvas = make("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0);
+          const tile = PS.embedPattern({ id: crypto.randomUUID(), name: image.name }, { w, h, data: ctx.getImageData(0, 0, w, h).data });
+          select(tile);
+          buildPane();
+        } catch (error) {
+          toast(fill(T("{name} can't be read: {error}"), { name: image.name, error: error.message }));
+        } finally {
+          bitmap?.close();
+        }
+      });
+      blendRow(fields, fx.blend, (blend) => setFx(name, { blend }), effectBlendPreview(name));
+      slider(fields, T("Opacity"), fx.opacity, [0, 100, 100, "%"], (opacity) => setFx(name, { opacity }));
+      slider(fields, T("Scale"), fx.scale, [1, 1000, 500, "%"], (scale) => setFx(name, { scale }));
+      angleRow(fields, fx.angle, (angle) => setFx(name, { angle }));
+      switchRow(fields, T("Link with Layer"), fx.align !== false, (align) => setFx(name, { align }));
+      for (const axis of ["x", "y"]) {
+        slider(fields, T("Offset") + " " + axis.toUpperCase(), fx.phase?.[axis] || 0, [-32768, 32767, 100, "px", -100], (value) =>
+          setFx(name, (own) => ({ phase: { ...own.phase, [axis]: value } })));
+      }
+      const reset = make("button", "fxdlg__add", fields, T("Snap to Origin"));
+      reset.type = "button";
+      reset.addEventListener("click", () => {
+        flush();
+        setFx(name, { phase: { x: 0, y: 0 } });
+        buildPane();
+      });
+      hint(fields, T("Drag on the page to move the pattern."));
+    };
+
     const buildPane = () => {
       if (blendMenu && blendMenu.own) closeBlendMenu();
       flush();
       pane.textContent = "";
+      dlg.classList.toggle("is-pattern", current === "patternOverlay");
       pickTarget = null;
       const top = make("div", "fxdlg__top", pane);
       make("h3", "fxdlg__heading", top, fxLabel(current));
@@ -22597,6 +22700,8 @@
             buildPane();
           });
         }
+      } else if (name === "patternOverlay") {
+        patternRows(shownOf(name));
       } else if (name === "gradientOverlay") {
         const fx = shownOf(name);
         gradientRows(fx, (patch) => setFx(name, patch), fxLabel(name));
@@ -22739,20 +22844,28 @@
     dlg.addEventListener("pointerdown", (event) => {
       if (event.target !== dlg || event.button !== 0 || !onPage(event)) return;
       event.preventDefault();
-      if (!pickTarget) return;
+      const pattern = current === "patternOverlay";
+      if (!pattern && !pickTarget) return;
       if (blendMenu && blendMenu.own) closeBlendMenu();
       dlg.setPointerCapture(event.pointerId);
-      const move = (e) => soon("pick", () => pickAt(e));
+      const [x, y] = pattern ? toDoc(event) : [];
+      const phase = pattern && shownOf(current).phase;
+      const move = (e) => soon("pick", () => {
+        if (!pattern) return pickAt(e);
+        const [u, v] = toDoc(e);
+        setFx("patternOverlay", { phase: { x: Math.round(u - x + (phase?.x || 0)), y: Math.round(v - y + (phase?.y || 0)) } });
+      });
       const stop = () => {
         dlg.removeEventListener("pointermove", move);
         dlg.removeEventListener("pointerup", stop);
         dlg.removeEventListener("pointercancel", stop);
         flush();
+        if (pattern) buildPane();
       };
       dlg.addEventListener("pointermove", move);
       dlg.addEventListener("pointerup", stop);
       dlg.addEventListener("pointercancel", stop);
-      pickAt(event);
+      if (!pattern) pickAt(event);
     });
     dlg.addEventListener("pointermove", (event) => {
       if (event.target === dlg) dlg.classList.toggle("is-over-page", onPage(event));
@@ -23064,7 +23177,7 @@
   // panel). On a layer that can't take a style, each says why when picked.
   const LAYER_STYLE_ITEMS = [
     { label: "Blending Options…", enabled: hasLayer, action: () => styleFrom("blending") },
-    ...[["stroke", "Stroke…"], ["innerShadow", "Inner Shadow…"], ["innerGlow", "Inner Glow…"], ["colorOverlay", "Colour Overlay…"], ["gradientOverlay", "Gradient Overlay…"], ["outerGlow", "Outer Glow…"], ["dropShadow", "Drop Shadow…"]].map(([name, label]) => ({ label, enabled: hasLayer, action: () => styleFrom(name) })),
+    ...[["stroke", "Stroke…"], ["innerShadow", "Inner Shadow…"], ["innerGlow", "Inner Glow…"], ["colorOverlay", "Colour Overlay…"], ["gradientOverlay", "Gradient Overlay…"], ["patternOverlay", "Pattern Overlay…", "Alt+Shift+P"], ["outerGlow", "Outer Glow…"], ["dropShadow", "Drop Shadow…"]].map(([name, label, keys]) => ({ label, keys, enabled: hasLayer, action: () => styleFrom(name) })),
     null,
     { label: "Copy Layer Style", enabled: hasLayer, action: () => { if (ops.copyLayerStyle()) toast(T("Copied.")); } },
     { label: "Paste Layer Style", enabled: () => hasLayer() && Boolean(app.styleClipboard), action: () => {

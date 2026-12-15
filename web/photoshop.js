@@ -2232,32 +2232,72 @@
   // drawn only when `enabled`. Opacities, spread and choke in percent, sizes and distances in
   // pixels, angles in degrees as Photoshop's (where the light comes from), blends by the
   // names of BLENDS. A gradient's stops are the Gradient tool's: { at, r, g, b, a }.
-  const FX_ORDER = ["dropShadow", "outerGlow", "innerShadow", "innerGlow", "colorOverlay", "gradientOverlay"];
+  // Small seamless screens. Stable ids let a PSD share one tile across many layers.
+  const screens = [
+    (x, y) => Math.hypot(x - 6, y - 6) < 3,
+    (x, y) => (x + y) % 6 < 2,
+    (x, y) => x < 1 || y < 1,
+    (x, y) => (x < 6) !== (y < 6),
+  ];
+  const patternPresets = screens.map((_, i) => ({ id: "4ee7be35-f188-4f75-bbea-81bc93a1260" + i, name: "TypeR " + (i + 1) }));
+  const FX_ORDER = ["dropShadow", "outerGlow", "innerShadow", "innerGlow", "colorOverlay", "gradientOverlay", "patternOverlay"];
   const FX_DEFAULTS = {
     dropShadow: { enabled: true, blend: "normal", color: { r: 0, g: 0, b: 0 }, opacity: 75, angle: 120, distance: 5, spread: 0, size: 5 },
     outerGlow: { enabled: true, blend: "normal", color: { r: 255, g: 255, b: 255 }, opacity: 100, spread: 0, size: 8 },
     innerShadow: { enabled: true, blend: "normal", color: { r: 0, g: 0, b: 0 }, opacity: 75, angle: 120, distance: 5, choke: 0, size: 5 },
     innerGlow: { enabled: true, blend: "normal", color: { r: 255, g: 255, b: 255 }, opacity: 75, choke: 0, size: 5 },
     colorOverlay: { enabled: true, blend: "normal", color: { r: 255, g: 0, b: 0 }, opacity: 100 },
+    patternOverlay: { enabled: true, blend: "normal", opacity: 100, scale: 100, angle: 0, align: true, phase: { x: 0, y: 0 }, pattern: patternPresets[0] },
     gradientOverlay: { enabled: true, blend: "normal", opacity: 100, stops: [{ at: 0, r: 0, g: 0, b: 0, a: 1 }, { at: 1, r: 255, g: 255, b: 255, a: 1 }], style: "linear", angle: 90, scale: 100, reverse: false },
   };
   const fxDefault = (name) => JSON.parse(JSON.stringify(FX_DEFAULTS[name]));
   // The effects of a layer that are drawn, or null. A text's are TypeR's to edit; a pixel
   // layer's or a folder's come from its file (an SFX made in Photoshop) and are only drawn.
   const FX_KINDS = new Set(["text", "raster", "group"]);
-  // Drawn too, from a file, though not edited here: a Pattern Overlay, the file's own pattern
-  const FX_DRAWN = FX_ORDER.concat("patternOverlay");
   const effectsOn = (layer) => {
     const effects = layer && FX_KINDS.has(layer.kind) && !layer.adjustment && layer.effects;
     if (!effects) return null;
-    return FX_DRAWN.some((name) => effects[name] && effects[name].enabled !== false) ? effects : null;
+    return FX_ORDER.some((name) => effects[name] && effects[name].enabled !== false) ? effects : null;
   };
   // A file's patterns, by their id: RGBA, as the file has them. Taken from the open documents'
   // files, so that a document opened again from the session still finds its own.
   const patternPictures = new Map();
-  const patternOf = (id) => {
-    if (!id) return null;
+  patternPresets.forEach(({ id }, index) => {
+    const data = new Uint8ClampedArray(12 * 12 * 4);
+    for (let i = 0; i < 144; i++) {
+      const ink = screens[index](i % 12 + 0.5, Math.floor(i / 12) + 0.5);
+      data.fill(ink ? 0 : 255, i * 4, i * 4 + 3);
+      data[i * 4 + 3] = 255;
+    }
+    patternPictures.set(id, { w: 12, h: 12, data });
+  });
+  // Imported tiles travel with the effect through history, session restore and saved styles.
+  const embeddedPictures = new WeakMap();
+  const embedPattern = (pattern, picture = patternOf(pattern)) => {
+    if (!picture || pattern.rgba || patternPresets.some((item) => item.id === pattern.id)) return pattern;
+    const { w, h, data } = picture;
+    let bytes = "";
+    for (let i = 0; i < data.length; i += 16384) bytes += String.fromCharCode(...data.subarray(i, i + 16384));
+    const tile = { id: pattern.id, name: pattern.name, w, h, rgba: btoa(bytes) };
+    embeddedPictures.set(tile, picture);
+    return tile;
+  };
+  const patternOf = (pattern) => {
+    if (!pattern || !pattern.id) return null;
+    const { id, rgba, w, h } = pattern;
     if (patternPictures.has(id)) return patternPictures.get(id);
+    if (rgba) {
+      if (embeddedPictures.has(pattern)) return embeddedPictures.get(pattern);
+      if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 || rgba.length !== Math.ceil(w * h * 4 / 3) * 4) return null;
+      let bytes;
+      try { bytes = atob(rgba); } catch { return null; }
+      if (bytes.length !== w * h * 4) return null;
+      const data = new Uint8ClampedArray(bytes.length);
+      for (let i = 0; i < bytes.length; i++) data[i] = bytes.charCodeAt(i);
+      const picture = { w, h, data };
+      embeddedPictures.set(pattern, picture);
+      return picture;
+    }
     for (const doc of app.docs) {
       const list = doc.psd && doc.psd.source && doc.psd.source.patterns;
       const found = Array.isArray(list) && list.find((item) => item && item.id === id && item.data && item.bounds);
@@ -6025,7 +6065,8 @@
   const fxKeyOf = (effects) => {
     let key = fxKeys.get(effects);
     if (key === undefined) {
-      key = JSON.stringify(effects);
+      const tile = effects.patternOverlay?.pattern;
+      key = tile?.rgba ? JSON.stringify({ ...effects, patternOverlay: { ...effects.patternOverlay, pattern: tile.id } }) : JSON.stringify(effects);
       fxKeys.set(effects, key);
     }
     return key;
@@ -6275,39 +6316,71 @@
   // their top left, moved by its phase, at its scale and angle. `fx`, `fy`: where these letters
   // are in the layer's, for a part of them.
   const fxPattern = (px, w, h, shape, W, ox, oy, effect, fx = 0, fy = 0) => {
-    const pattern = patternOf(effect.pattern && effect.pattern.id);
+    const pattern = patternOf(effect.pattern);
     if (!pattern || !pattern.w || !pattern.h) return;
     const opacity = fxNumber(effect.opacity, 0, 100, 100) / 100;
     const scale = fxNumber(effect.scale, 1, 1000, 100) / 100;
     const turn = (fxNumber(effect.angle, -360, 360, 0) * Math.PI) / 180;
-    const c = Math.cos(turn) / scale;
-    const s = Math.sin(turn) / scale;
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
     const phaseX = (effect.phase && Number(effect.phase.x)) || 0;
     const phaseY = (effect.phase && Number(effect.phase.y)) || 0;
     const { w: pw, h: ph } = pattern;
     const data = patternFiltered(pattern, scale);
-    const at = (u, v) => (((v % ph) + ph) % ph * pw + (((u % pw) + pw) % pw)) * 4;
+    const tw = pw * scale;
+    const th = ph * scale;
+    // Photoshop repeats an unrotated tile from its first pixel. For a rotation it
+    // places a separate raster at each rounded centre, keeping the exact repeat
+    // distance. Rounding the distance itself would accumulate drift across a page.
+    const rotated = Math.abs(s) > 1e-10 || c < 0;
+    const halfW = Math.ceil(tw / 2);
+    const halfH = Math.ceil(th / 2);
+    const radiusX = halfW * Math.abs(c) + halfH * Math.abs(s);
+    const radiusY = halfW * Math.abs(s) + halfH * Math.abs(c);
+    const biasX = 0.5 + Math.round(radiusX) - radiusX;
+    const biasY = 0.5 + Math.round(radiusY) - radiusY;
+    const stepX = pw / (2 * halfW);
+    const stepY = ph / (2 * halfH);
     for (let y = 0; y < h; y++) {
       let m = (y + oy) * W + ox;
       let o = y * w * 4;
-      const dy = y + fy + 0.5 - phaseY;
+      const dy = y + fy - phaseY;
       for (let x = 0; x < w; x++, m++, o += 4) {
         if (!(shape[m] > 0)) continue;
-        const dx = x + fx + 0.5 - phaseX;
-        // Between the pattern's pixels, as Photoshop resamples it
-        const fu = dx * c + dy * s - 0.5;
-        const fv = dy * c - dx * s - 0.5;
-        const u = Math.floor(fu);
-        const v = Math.floor(fv);
+        const dx = x + fx - phaseX;
+        let fu, fv;
+        if (rotated) {
+          const cx = (Math.floor((dx * c - dy * s) / tw + 1e-10) + 0.5) * tw;
+          const cy = (Math.floor((dy * c + dx * s) / th + 1e-10) + 0.5) * th;
+          const rx = dx - Math.round(cx * c + cy * s) + biasX;
+          const ry = dy - Math.round(cy * c - cx * s) + biasY;
+          fu = Math.max(0, Math.min(pw - 1, (rx * c - ry * s) * stepX + (pw - 1) / 2));
+          fv = Math.max(0, Math.min(ph - 1, (ry * c + rx * s) * stepY + (ph - 1) / 2));
+        } else {
+          fu = Math.max(0, (dx - Math.floor(dx / tw) * tw) / scale);
+          fv = Math.max(0, (dy - Math.floor(dy / th) * th) / scale);
+        }
+        const u = Math.min(pw - 1, Math.floor(fu));
+        const v = Math.min(ph - 1, Math.floor(fv));
         const tu = fu - u;
         const tv = fv - v;
-        const i00 = at(u, v);
-        const i10 = at(u + 1, v);
-        const i01 = at(u, v + 1);
-        const i11 = at(u + 1, v + 1);
-        const mix = (k) => (data[i00 + k] * (1 - tu) + data[i10 + k] * tu) * (1 - tv) + (data[i01 + k] * (1 - tu) + data[i11 + k] * tu) * tv;
-        const a = (opacity * mix(3)) / 255;
-        if (a > 0.0005) fxOver(px, o, mix(0), mix(1), mix(2), a);
+        const right = u + 1 === pw ? 0 : u + 1;
+        const below = v + 1 === ph ? 0 : v + 1;
+        const i00 = (v * pw + u) * 4;
+        const i10 = (v * pw + right) * 4;
+        const i01 = (below * pw + u) * 4;
+        const i11 = (below * pw + right) * 4;
+        // Interpolate premultiplied colours. A transparent neighbour contributes
+        // coverage only, never its hidden RGB (which would darken a coloured edge).
+        const a00 = data[i00 + 3] * (1 - tu) * (1 - tv);
+        const a10 = data[i10 + 3] * tu * (1 - tv);
+        const a01 = data[i01 + 3] * (1 - tu) * tv;
+        const a11 = data[i11 + 3] * tu * tv;
+        const alpha = a00 + a10 + a01 + a11;
+        const a = opacity * alpha / 255;
+        if (a <= 0.0005) continue;
+        const mix = (k) => (data[i00 + k] * a00 + data[i10 + k] * a10 + data[i01 + k] * a01 + data[i11 + k] * a11) / alpha;
+        fxOver(px, o, mix(0), mix(1), mix(2), a);
       }
     }
   };
@@ -6334,16 +6407,25 @@
             const sx = (((x + k * dx) % w) + w) % w;
             const sy = (((y + k * dy) % h) + h) % h;
             const i = (sy * w + sx) * 4;
-            to[o] += from[i] / n;
-            to[o + 1] += from[i + 1] / n;
-            to[o + 2] += from[i + 2] / n;
-            to[o + 3] += from[i + 3] / n;
+            const alpha = from[i + 3];
+            to[o] += from[i] * alpha;
+            to[o + 1] += from[i + 1] * alpha;
+            to[o + 2] += from[i + 2] * alpha;
+            to[o + 3] += alpha;
+          }
+          const weight = to[o + 3];
+          if (weight) {
+            to[o] /= weight;
+            to[o + 1] /= weight;
+            to[o + 2] /= weight;
+            to[o + 3] /= n;
           }
         }
       }
       return to;
     };
     const out = pass(pass(data, 1, 0), 0, 1);
+    if (w * h > 256 * 256) kept.clear();
     kept.set(r, out);
     return out;
   };
@@ -6355,7 +6437,7 @@
   // its own blend mode. Places are from the letters' top left. Null when there are no letters.
   // `part`: the letters are a part of a layer's, at part.x, part.y in them, whose bounds are
   // part.box (in the part's own pixels), for the Gradient and Pattern Overlays to line up
-  const buildEffects = (effects, letters, base, bx, by, fill, normal, part) => {
+  const buildEffects = (effects, letters, base, bx, by, fill, normal, part, origin) => {
     const sw = letters.width;
     const sh = letters.height;
     const alpha = letters.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
@@ -6445,7 +6527,10 @@
       inside.push({ image, blend });
       return image.data;
     };
-    if (pattern) fxPattern(onLetters(pattern), sw, sh, shape, W, mL, mT, pattern, part ? part.x : 0, part ? part.y : 0);
+    if (pattern) {
+      const anchor = pattern.align === false ? origin : null;
+      fxPattern(onLetters(pattern), sw, sh, shape, W, mL, mT, pattern, (part ? part.x : 0) + (anchor ? anchor.x : 0), (part ? part.y : 0) + (anchor ? anchor.y : 0));
+    }
     if (gradient) fxGradient(onLetters(gradient), sw, sh, shape, W, mL, mT, gradient, part ? part.box : box);
     if (overlay) fxPaint(onLetters(overlay), sw, sh, null, W, mL, mT, shape, false, fxNumber(overlay.opacity, 0, 100, 100) / 100, overlay.color);
     if (innerGlow) {
@@ -6549,7 +6634,7 @@
   const styledTextVisual = (layer, doc) => {
     const base = textVisual(layer, doc);
     const effects = layer.effects;
-    if (!base || !FX_DRAWN.some((name) => fxShown(effects[name]))) return base;
+    if (!base || !FX_ORDER.some((name) => fxShown(effects[name]))) return base;
     const shape = textVisual(Object.assign(withoutStroke(layer), { fill: undefined, knockout: false, effects: undefined }), doc);
     if (!shape || !shape.canvas.width || !shape.canvas.height) return base;
     const fill = fillOf(layer);
@@ -6558,7 +6643,7 @@
     const normal = (BLENDS[blend] || "source-over") === "source-over";
     const bx = base.x - shape.x;
     const by = base.y - shape.y;
-    const key = [fxKeyOf(effects), fill, normal, identity(base.canvas), bx, by].join("|");
+    const key = [fxKeyOf(effects), effects.patternOverlay?.align === false ? [shape.x, shape.y] : "", fill, normal, identity(base.canvas), bx, by].join("|");
     let kept = fxBuilt.get(shape.canvas);
     if (!kept) {
       kept = new Map();
@@ -6569,7 +6654,7 @@
     if (!entry || entry.key !== key) {
       entry = null;
       kept.forEach((other) => { if (!entry && other.key === key) entry = other; });
-      if (!entry) entry = { key, built: buildEffects(effects, shape.canvas, base.canvas, bx, by, fill, normal) };
+      if (!entry) entry = { key, built: buildEffects(effects, shape.canvas, base.canvas, bx, by, fill, normal, null, shape) };
       kept.delete(layer.id);
       kept.set(layer.id, entry);
       if (kept.size > FX_KEPT_LAYERS) kept.delete(kept.keys().next().value);
@@ -6697,7 +6782,7 @@
       };
       entry.box = unionOf(entry.box, since);
       const box = { left: entry.box.left - inside.left, top: entry.box.top - inside.top, right: entry.box.right - inside.left, bottom: entry.box.bottom - inside.top };
-      made = buildEffects(effects, crop(shape.canvas), crop(fadedVisual(shape, fill).canvas), 0, 0, fill, normal, { x: inside.left, y: inside.top, box });
+      made = buildEffects(effects, crop(shape.canvas), crop(fadedVisual(shape, fill).canvas), 0, 0, fill, normal, { x: inside.left, y: inside.top, box }, shape);
       if (made && (made.under || NONE).length !== pictures.length - 1) return false;
     }
     const parts = made ? [made].concat(made.under || NONE) : NONE;
@@ -6748,7 +6833,7 @@
     if (!shape || !effects || !shape.canvas.width || !shape.canvas.height) return fadedVisual(shape, fill);
     const blend = doc.blendPreview && doc.blendPreview.ids.has(layer.id) ? doc.blendPreview.blend : layer.blend;
     const normal = (BLENDS[blend] || "source-over") === "source-over";
-    const fixed = [fxKeyOf(effects), fill, normal].join("|");
+    const fixed = [fxKeyOf(effects), effects.patternOverlay?.align === false ? [shape.x, shape.y] : "", fill, normal].join("|");
     const key = fixed + "|" + (shape.version || 0);
     let kept = fxBuilt.get(shape.canvas);
     if (!kept) {
@@ -6766,7 +6851,7 @@
       entry.rough = true;
     }
     if (!entry || entry.key !== key || (entry.rough && !painting)) {
-      const built = buildEffects(effects, shape.canvas, fadedVisual(shape, fill).canvas, 0, 0, fill, normal);
+      const built = buildEffects(effects, shape.canvas, fadedVisual(shape, fill).canvas, 0, 0, fill, normal, null, shape);
       entry = { key, fixed, version: shape.version || 0, built, box: built && built.box };
       kept.set(layer.id, entry);
       if (kept.size > FX_KEPT_LAYERS) kept.delete(kept.keys().next().value);
@@ -8178,7 +8263,7 @@
     let y = top - pad;
     let under = null;
     if (effects) {
-      const built = buildEffects(effects, fill, out, 0, 0, amount, groupNormal);
+      const built = buildEffects(effects, fill, out, 0, 0, amount, groupNormal, null, { x, y });
       if (built) {
         out = built.canvas;
         x += built.dx;
@@ -15531,9 +15616,11 @@
       const id = doc && doc.state.activeIds[doc.state.activeIds.length - 1];
       const layer = doc && doc.state.layers.find((item) => item.id === id);
       if (!layer) return false;
+      const effects = styleable(layer) && layer.effects ? clone(layer.effects) : null;
+      if (effects?.patternOverlay) effects.patternOverlay.pattern = embedPattern(effects.patternOverlay.pattern);
       app.styleClipboard = {
         stroke: layer.stroke ? clone(layer.stroke) : null,
-        effects: styleable(layer) && layer.effects ? clone(layer.effects) : null,
+        effects,
         blend: layer.blend,
         opacity: layer.opacity,
         // Fill too, as Photoshop's blending options: a text's blur (see textBlurOf) goes with it
@@ -18585,7 +18672,7 @@
           const effects = Object.assign({}, layer.effects);
           delete effects.dropShadow;
           const fill = Math.max(0, Math.min(1, (was.opacity === undefined ? 100 : was.opacity) / 100));
-          return Object.assign({}, layer, { effects: FX_DRAWN.some((name) => effects[name]) ? effects : undefined, knockout: fill <= 0, fill: fill > 0 && fill < 1 ? fill : undefined, raster: null });
+          return Object.assign({}, layer, { effects: FX_ORDER.some((name) => effects[name]) ? effects : undefined, knockout: fill <= 0, fill: fill > 0 && fill < 1 ? fill : undefined, raster: null });
         }
         const shadow = { enabled: true, blend: "normal", color: textColourOf(layer), opacity: was ? was.opacity : Math.round(fillOf(layer) * 100), angle: was ? was.angle : 90, distance: 0, spread: 0, size, knockout: false };
         return Object.assign({}, layer, { effects: Object.assign({}, layer.effects, { dropShadow: shadow }), knockout: true, fill: undefined, raster: null });
@@ -20544,6 +20631,7 @@
     app,
     ops,
     FX_ORDER,
+    patternOf, patternPresets, embedPattern,
     FX_DEFAULTS,
     fxDefault,
     effectsOn,
