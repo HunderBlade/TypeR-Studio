@@ -7884,7 +7884,10 @@
     if (!cache) detections.set(doc, cache = new Map());
     const held = options.scope ? null : cache.get(engine);
     if (held?.key === key) return held;
-    const found = await TextMask.detect(pixels, { ...options, grow: textGrow(doc) });
+    // Moji often stops at the ink. Leave room for a pale outline and the
+    // two-pixel inward feather while the mask is still clipped to the lasso.
+    const grow = textGrow(doc) + (TextMask.typed(engine) ? 3 : 0);
+    const found = await TextMask.detect(pixels, { ...options, grow });
     found.key = key;
     if (options.scope) found.scope = options.scope;
     if (found.fellBack) toast(T("The online detection is busy or can't be reached: Moji works on this device for now."));

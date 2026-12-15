@@ -328,6 +328,10 @@ async function checkEditor() {
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = "white";
       ctx.fillRect(0, 0, 300, 300);
+      // The SFX has an 8 px white outline on the right, with a grey
+      // background beyond it. On the left the white paper continues.
+      ctx.fillStyle = "#888";
+      ctx.fillRect(178, 145, 20, 40);
       ctx.fillStyle = "black";
       for (const [x, y] of [[70, 70], [140, 160], [220, 220]]) ctx.fillRect(x, y, 10, 10);
       const blob = await new Promise(resolve => canvas.toBlob(resolve));
@@ -366,6 +370,18 @@ async function checkEditor() {
     });
     await detect();
     assert.deepEqual(await pixels(), [0,1,1,0]);
+    // Moji's SFX mask starts at x=120. Even without One Generation the
+    // selection must reach past a 3 px outline and the 2 px inward feather.
+    const sfxEdges = () => page.evaluate(() => {
+      const { ops, app } = TypeRPhotoshop;
+      const row = ops.selectionFullMask(app.doc.state.selection).subarray(165 * 300, 166 * 300);
+      return [row.indexOf(1), row.lastIndexOf(1)];
+    });
+    const once = page.locator("#ctxbar .ctxbar__once input");
+    await once.uncheck();
+    assert.deepEqual(await sfxEdges(), [115, 179]);
+    await once.check();
+    assert.deepEqual(await sfxEdges(), [112, 182]);
     // The bar stays under the pointer when a type is ticked
     const place = () => page.evaluate(() => { const b = document.getElementById("ctxbar"); return [b.style.left, b.style.top]; });
     const before = await place();

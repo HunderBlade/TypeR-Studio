@@ -60,6 +60,15 @@ async function main() {
     await page.reload();
     await page.waitForFunction(() => window.TypeRApp?.booted);
     page.setDefaultTimeout(15000);
+    // On the batch scan Moji finds the ink, but misses the white outline.
+    await page.route("**/textmask-worker.js", route => route.fulfill({
+      contentType: "text/javascript",
+      body: `self.onmessage = () => {
+        const mask = new Uint8Array(16 * 16);
+        for (let y = 0; y < 12; y++) mask.fill(1, y * 16, y * 16 + 12);
+        self.postMessage({ blocks: [{ type: 2, left: 74, top: 74, right: 90, bottom: 90, mask }] });
+      };`,
+    }));
     await page.evaluate(async () => {
       const { ops, app } = TypeRPhotoshop;
       window.fixture = async (name, width = 620, height = 840, flat = false) => {
@@ -78,6 +87,10 @@ async function main() {
             ctx.fillRect(140 + x, 150, 2, 110);
             if (width === 1689) ctx.fillRect(30 + x, 30, 2, 100);
           }
+        }
+        if (width === 1689) {
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(63, 63, 34, 34);
         }
         ctx.fillStyle = "#000";
         ctx.fillRect(74, 74, 12, 12);
@@ -108,12 +121,10 @@ async function main() {
         const rgb = (x, y) => Array.from(data.slice((y * doc.width + x) * 4, (y * doc.width + x) * 4 + 3));
         return [rgb(80, 80), rgb(190, 208)];
       };
-      TypeRTextMask.detect = async ({ width, height }) => {
-        if (width === 1689) {
-          // TypeR returns blocks with the detector's usual margin already included.
-          return { blocks: [{ type: 2, left: 74, top: 74, right: 90, bottom: 90,
-            x: 67, y: 67, w: 30, h: 30, mask: new Uint8Array(900).fill(1) }] };
-        }
+      const detect = TypeRTextMask.detect;
+      TypeRTextMask.detect = async (page, options) => {
+        const { width, height } = page;
+        if (width === 1689) return detect(page, options);
         const mask = new Uint8Array(width * height);
         if (width !== 700) for (const [x, y] of [[74,74], [184,200]]) {
           for (let j = y; j < y + 16; j++) mask.fill(1, j * width + x, j * width + x + 16);
@@ -204,10 +215,11 @@ async function main() {
     const batch = await page.evaluate(() => requests.slice(2).map(r => [r.width, r.height]));
     assert.deepEqual(batch, [[1689, 2400], [512, 4096]]);
     assert.deepEqual(await page.evaluate(() => requests.slice(1).map(r => r.prompt)), [custom, custom, custom]);
-    assert.equal(await page.evaluate(() => {
+    assert.deepEqual(await page.evaluate(() => {
       const scan = TypeRPhotoshop.app.docs.find(doc => doc.width === 1689);
-      return scan.state.layers.find(layer => layer.paint?.some(op => op.t === "patch")).paint[0].clip.x;
-    }), 64, "automatic batch uses the same extra margin on TypeR blocks");
+      const patch = scan.state.layers.find(layer => layer.paint?.some(op => op.t === "patch")).paint[0];
+      return [patch.clip.x, TypeRPhotoshop.ops.reshapePage(null, scan).data[(80 * scan.width + 63) * 4]];
+    }), [58, 136], "the white outline is fully replaced before the feather starts");
     assert.equal(await page.evaluate(() => TypeRPhotoshop.app.docs.find(doc => doc.width === 660).state.layers.find(layer => layer.clean)?.paint.length), 2);
 
     // Both colours are recovered locally even when Google is disconnected.
