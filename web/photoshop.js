@@ -16813,6 +16813,17 @@
       commitState(doc, color ? "Fill" : "Clear", { layers: replaceLayer(doc, layer, { paint: (layer.paint || NONE).concat([op]) }) });
       return true;
     },
+    cleanSelectedArea(value) {
+      const doc = app.doc;
+      const selection = doc && doc.state.selection;
+      if (!selection) return { error: "selection" };
+      const color = { red: value, green: value, blue: value };
+      const layers = paintOnCleanLayer(doc.state.layers, (layer) => ({
+        t: "fill", color, clip: clipOf(selection, layer.dx || 0, layer.dy || 0),
+      }));
+      commitState(doc, "Bubble Cleaner", { layers, selection: null });
+      return { count: 1 };
+    },
     // The Bubble Cleaner: a click in a bubble, or a box dragged around some text
     cleanBubble(where) {
       const doc = app.doc;
@@ -18199,7 +18210,7 @@
     // letter. A mark set apart by a space ("Quoi ?", "« Non »") goes with its word. One step of
     // history for all of them. The new layers, or why none could be split: the answers of
     // splitText, "alone" when there is a single letter, or a single word whose letters join.
-    splitTextApart(ids) {
+    splitTextApart(ids, mode) {
       const doc = app.doc;
       let layers = doc ? doc.state.layers : [];
       let refused = null;
@@ -18217,7 +18228,7 @@
         for (const { 0: word, index } of text.matchAll(/\S+/g)) {
           const end = index + word.length;
           const line = lineAt(index);
-          const marks = /^\p{P}+$/u.test(word);
+          const marks = !mode && /^\p{P}+$/u.test(word);
           const last = words[words.length - 1];
           if (opening && opening.line !== line) {
             words.push([opening.from, opening.to]);
@@ -18242,7 +18253,8 @@
           });
           return out;
         };
-        const parts = words.length === 1 ? byLetter(words[0]) : words;
+        const parts = mode === "letters" ? words.flatMap(byLetter)
+          : !mode && words.length === 1 ? byLetter(words[0]) : words;
         if (parts.length < 2) {
           refused = refused || "alone";
           return;
@@ -20230,7 +20242,7 @@
       emit("paste", { classic: true, layers: created });
       return "";
     },
-    alignCapture() {
+    alignCapture(hint) {
       const doc = app.doc;
       if (!doc) return JSON.stringify({ error: "doc" });
       const selected = selectedTextLayers(doc);
@@ -20240,6 +20252,15 @@
         box: boxOf(layer, doc),
         sizePixels: sizePxOf(layer.params.layerText.textStyleRange[0].textStyle, doc.resolution),
       }));
+      // As in the plugin, a lone text still on its paste centre needs no wand.
+      if (!doc.state.selection && hint && String(hint.documentId) === String(doc.id) &&
+          texts.length === 1 && texts[0].id === hint.layerId) {
+        const box = texts[0].box;
+        if (box && Math.abs((box.left + box.right) / 2 - hint.x) <= hint.tolerance &&
+            Math.abs((box.top + box.bottom) / 2 - hint.y) <= hint.tolerance) {
+          return JSON.stringify({ documentId: doc.id, texts, bubbles: [] });
+        }
+      }
       const bubbles = [];
       if (doc.state.selection) {
         const s = doc.state.selection;

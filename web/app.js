@@ -18089,7 +18089,7 @@
         // None of its pages in a tab: the one last worked on says what its pages are like
         if (!pages.length) pages = [await openPage(chapter.pages[Math.max(0, Math.min(chapter.at, chapter.pages.length - 1))])];
       }
-      chosen = !how.whole && pages.length === 1 && pages[0] === app.doc ? activeTexts() : [];
+      chosen = !how.page && !how.whole && pages.length === 1 && pages[0] === app.doc ? activeTexts() : [];
       const front = pages.includes(app.doc) ? app.doc : pages[0];
       const alike = (one) => one.resolution === front.resolution && Math.abs(one.width - front.width) <= front.width * 0.15;
       const inChapter = Boolean(chapter) && pages.some((doc) => pageOf(doc) >= 0);
@@ -18118,7 +18118,7 @@
         working(T("Harmonizing the text sizes…"));
         await nextPaint();
       }
-      told = await Harmonize.run(docs, Object.assign({ pages, only: chosen.length > 1 ? { doc: front, ids: chosen.map((layer) => layer.id) } : null, context: closed.map((one) => one.digest) }, asked));
+      told = await Harmonize.run(docs, Object.assign({ pages, only: chosen.length > (how.selection ? 0 : 1) ? { doc: front, ids: chosen.map((layer) => layer.id) } : null, context: closed.map((one) => one.digest) }, asked));
       // A page opened for nothing goes back where it was
       opened.forEach((doc) => {
         if (!told.docs.includes(doc) && app.docs.includes(doc) && app.doc !== doc && !PS.isDirty(doc)) ops.closeDoc(doc);
@@ -26483,6 +26483,27 @@
     exportAllPages,
     canWriteWebp,
     batchSave,
+    // Use the same commands as the menus, including Studio's own floating
+    // Line Breaks panel and the full Batch Save dialog.
+    panelQuickAction(id) {
+      if (id === "batch") return batchSave();
+      if (!app.doc) return { error: "doc" };
+      if (editing) endEdit();
+      if (id === "white" || id === "black") return ops.cleanSelectedArea(id === "white" ? 255 : 0);
+      if (id === "chapter") return harmonizeTexts(null, { whole: true });
+      if (id === "page") return harmonizeTexts([app.doc], { page: true });
+      const texts = activeTexts();
+      if (!texts.length) return { error: "layer" };
+      if (id === "selection") return harmonizeTexts([app.doc], { selection: true });
+      if (id === "breaks") {
+        if (!window.TypeRBreaks.open) window.TypeRBreaks.toggle();
+        return;
+      }
+      if (id === "words" || id === "letters") {
+        const ids = ops.splitTextApart(texts.map((layer) => layer.id), id);
+        return Array.isArray(ids) ? { count: ids.length } : { error: "split" };
+      }
+    },
     startTextBatch,
     openInPhotoshop,
     closeDoc,
