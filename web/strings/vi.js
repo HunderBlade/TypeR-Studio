@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "Sao chép tram",
     "Screentone": "Tram",
     "No dot screentone found. Select a clear area with repeating dots.": "Không tìm thấy tram chấm. Hãy chọn vùng rõ nét có các chấm lặp lại.",
+    "Current line": "Dòng hiện tại",
+    "Favourites": "Yêu thích",
+    "Draw with finger": "Vẽ bằng ngón tay",
+    "Stylus only": "Chỉ dùng bút",
     "Recover original": "Khôi phục bản gốc",
+    "Focus mode": "Chế độ tập trung",
   },
 });

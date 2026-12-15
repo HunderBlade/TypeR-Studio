@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "Copiar trama",
     "Screentone": "Trama",
     "No dot screentone found. Select a clear area with repeating dots.": "No se encontró una trama de puntos. Selecciona una zona despejada con puntos repetidos.",
+    "Current line": "Línea actual",
+    "Favourites": "Favoritos",
+    "Draw with finger": "Dibujar con el dedo",
+    "Stylus only": "Solo lápiz",
     "Recover original": "Recuperar el original",
+    "Focus mode": "Modo de concentración",
   },
 });

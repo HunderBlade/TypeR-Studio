@@ -39,7 +39,7 @@
     const types = [true, true, true, false].map((fallback, i) => typeof saved.types?.[i] === "boolean" ? saved.types[i] : fallback);
     const url = typeof saved.url === "string" && /^https?:\/\//.test(saved.url.trim()) ? saved.url.trim().replace(/\/+$/, "") : "";
     const confidence = Number.isFinite(saved.confidence) ? Math.min(0.95, Math.max(0.05, saved.confidence)) : DEFAULT_CONFIDENCE;
-    return { engine, chosen: saved.chosen === true, types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
+    return { engine, chosen: saved.chosen === true || (engine === "typer" && Boolean(window.TypeRMobile)), types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
   };
   const enabled = () => load().on;
 

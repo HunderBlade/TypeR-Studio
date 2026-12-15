@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "トーンをコピー",
     "Screentone": "トーン",
     "No dot screentone found. Select a clear area with repeating dots.": "網点トーンが見つかりません。網点が規則的に並んでいる部分を選択してください。",
+    "Current line": "現在の行",
+    "Favourites": "お気に入り",
+    "Draw with finger": "指で描画",
+    "Stylus only": "ペンのみ",
     "Recover original": "元のファイルを復元",
+    "Focus mode": "集中モード",
   },
 });

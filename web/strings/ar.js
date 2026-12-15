@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "نسخ التظليل النقطي",
     "Screentone": "تظليل نقطي",
     "No dot screentone found. Select a clear area with repeating dots.": "لم يتم العثور على تظليل نقطي. حدّد مساحة واضحة بنقاط متكررة.",
+    "Current line": "السطر الحالي",
+    "Favourites": "المفضلة",
+    "Draw with finger": "الرسم بالإصبع",
+    "Stylus only": "القلم فقط",
     "Recover original": "استعادة الأصل",
+    "Focus mode": "وضع التركيز",
   },
 });

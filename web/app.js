@@ -274,7 +274,7 @@
   const dialog = ({ title, body, fields, ok, cancel, also, link, ready, keepOpen }) => new Promise((resolve) => {
     const modal = ui.modal;
     modal.textContent = "";
-    modal.className = "modal";
+    modal.className = "modal modal--form";
     modal.onkeydown = null;
     modal.onpointerdown = null;
     modal.onpointermove = null;
@@ -333,7 +333,7 @@
       modal.close();
       resolve(value);
     };
-    if (ready) ready(inputs, middle, done);
+    if (ready) ready(inputs, middle, done, head);
     if (cancel !== false) {
       const no = document.createElement("button");
       no.type = "button";
@@ -381,6 +381,7 @@
     };
     modal.showModal();
     const first = Object.values(inputs)[0];
+    if (Shell.touch && modal.classList.contains("modal--settings")) return;
     if (first) {
       first.focus();
       if (first.select) first.select();
@@ -5788,7 +5789,7 @@
             buttons[key].classList.toggle("is-on", key === name);
             buttons[key].setAttribute("aria-current", key === name ? "page" : "false");
           });
-          if (name === "generative") setTimeout(generative.focusKey);
+          if (name === "generative" && !Shell.touch) setTimeout(generative.focusKey);
         };
         [["general", T("General"), "settings"], ["appearance", T("Appearance"), "eye"], ["generative", T("Generative Fill"), "sparkles"], ["shortcuts", T("Keyboard Shortcuts"), "keyboard"]].filter(([name]) => panes[name]).forEach(([name, text, icon]) => {
           const button = document.createElement("button");
@@ -5841,8 +5842,40 @@
           });
         }
         main.append(...Object.values(panes));
+        const initial = panes[tab] ? tab : "general";
+        if (Shell.touch) {
+          // A native section picker keeps every destination in reach even
+          // when translated names are longer than the width of the phone.
+          const picker = document.createElement("select");
+          picker.setAttribute("aria-label", title.textContent);
+          for (const [key, button] of Object.entries(buttons)) picker.add(new Option(button.textContent, key));
+          const tools = [...nav.querySelectorAll(".settings__away")];
+          tools.forEach((button, index) => picker.add(new Option(button.textContent + " ↗", String(index))));
+          let section = initial;
+          picker.value = section;
+          picker.addEventListener("change", () => {
+            if (panes[picker.value]) {
+              section = picker.value;
+              open(section);
+            } else {
+              const tool = tools[Number(picker.value)];
+              picker.value = section;
+              tool.click();
+            }
+          });
+          // iOS opens a select immediately if showModal focuses it.
+          nav.tabIndex = -1;
+          nav.autofocus = true;
+          nav.setAttribute("aria-label", title.textContent);
+          nav.replaceChildren(title, picker);
+          middle.addEventListener("submit", (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            document.activeElement?.blur();
+          });
+        }
         middle.append(nav, main);
-        open(panes[tab] ? tab : "general");
+        open(initial);
       },
       fields: [
         { id: "lang", label: T("Interface language"), value: lang, options: Object.keys(LANGUAGES).map((code) => [code, LANGUAGES[code]]) },
@@ -6820,7 +6853,7 @@
     const texts = box ? activeTexts() : [];
     const moving = (gesture && gesture.moved) || (app.doc && app.doc.live);
     // A page under review has its own bar, at the top
-    if (!settings.taskBar || (Shell.touch && !textStep()) || moving || reviewShown()) {
+    if (!settings.taskBar || Shell.touch || moving || reviewShown()) {
       taskBar.hidden = true;
       return;
     }
@@ -7914,6 +7947,7 @@
     const selection = ops.fullMaskSelection(full, "text");
     ops.quietSelection(selection, "Detect Text", coalesce);
     textSteps.set(doc.history[doc.historyIndex], step);
+    window.TypeRTouch?.detectionChanged();
     found.blocks = blocks;
     taskBarKey = reviewBarKey = "";
     schedule(false);
@@ -7987,10 +8021,11 @@
     group.append(name);
     typeNames.forEach((name, i) => {
       const label = document.createElement("label");
-      label.title = typeLabel(i) + (step ? " (" + keyLabel("Alt+" + (i + 1)) + ")" : "");
+      label.title = typeLabel(i) + (step && !Shell.touch ? " (" + keyLabel("Alt+" + (i + 1)) + ")" : "");
       const input = document.createElement("input");
       input.type = "checkbox";
       input.checked = types[i];
+      if (Shell.touch) input.setAttribute("aria-label", typeLabel(i) + (step ? " (" + step.blocks.filter((block) => block.type === i).length + ")" : ""));
       input.addEventListener("change", () => {
         if (step) toggleType(i);
         else {
@@ -8071,6 +8106,7 @@
     let found;
     textFind.controller = new AbortController();
     textFind.running = true;
+    window.TypeRTouch?.detectionChanged();
     const task = background(onPage(T("Finding the text…"), doc));
     taskBarKey = "";
     renderOptions();
@@ -8087,6 +8123,7 @@
       return;
     } finally {
       textFind.running = false;
+      window.TypeRTouch?.detectionChanged();
       textFind.controller = null;
       task.done();
       taskBarKey = "";
@@ -8612,16 +8649,37 @@
       return;
     }
     const promptless = !Gen.takesPrompt(Gen.load());
+    let draft = gen.prompt;
     const values = await dialog({
       title: T("Generative Fill"),
       body: promptless ? T("LaMa Manga redraws the selection from what surrounds it, on this device.") : T("Leave the prompt empty to take the text out and redraw what it hid."),
       ok: T("Generate"),
-      also: T("Settings…"),
+      also: Shell.touch ? null : T("Settings…"),
       fields: promptless ? [] : [{ id: "prompt", label: T("Prompt"), value: gen.prompt }],
+      ready: (inputs, middle, done, head) => {
+        if (!Shell.touch) return;
+        ui.modal.classList.add("modal--generate");
+        if (inputs.prompt) {
+          inputs.prompt.enterKeyHint = "go";
+          inputs.prompt.dir = "auto";
+        }
+        const options = iconButton("settings", T("Settings…"), false, () => {
+          draft = inputs.prompt?.value ?? draft;
+          done({ also: true });
+        });
+        options.removeAttribute("aria-pressed");
+        options.classList.add("generate-settings");
+        head.append(options);
+      },
     });
     if (!values) return;
     if (values.also) {
+      const doc = app.doc;
       await generativeSettings();
+      if (Shell.touch && app.doc === doc && !ui.modal.open) {
+        gen.prompt = draft;
+        return openGenerative();
+      }
       return;
     }
     if (!promptless) gen.prompt = values.prompt;
@@ -9672,7 +9730,7 @@
         frame.className = "text-block";
         frame.dataset.kind = block.type;
         frame.setAttribute("aria-pressed", step.types[block.type]);
-        frame.title = typeLabel(block.type) + " · " + T("Click a block to change its type or remove it.") + " (1–4)";
+        frame.title = typeLabel(block.type) + " · " + (Shell.touch ? T("Modify") : T("Click a block to change its type or remove it.") + " (1–4)");
         frame.dataset.letter = typeLetters[block.type];
         frame.setAttribute("aria-label", frame.title);
         frame.addEventListener("pointerdown", (event) => {
@@ -10040,6 +10098,7 @@
   // and fingers pan.
   let multi = null;
   let penSeen = false;
+  const drawWithFinger = () => window.TypeRTouch?.drawWithFinger?.() ?? !penSeen;
   const DRAWN_TOOLS = new Set(["brush", "eraser", "rectangle", "ellipse", "lasso", "polygon", "quickSelect", "heal", "patch", "gradient", "blur", "sharpen", "smudge", "pen"]);
   const isFinger = (event) => Shell.touch && event.pointerType !== "mouse";
 
@@ -10701,7 +10760,7 @@
   const fingerGesture = (event, base, tool, point) => {
     const doc = app.doc;
     const pan = (extra) => Object.assign(base, { kind: "pan", vx: doc.view.x, vy: doc.view.y }, extra);
-    if (event.pointerType === "touch" && penSeen && DRAWN_TOOLS.has(tool)) return pan();
+    if (event.pointerType === "touch" && !drawWithFinger() && DRAWN_TOOLS.has(tool)) return pan();
     if (tool === "brush" || tool === "eraser" || tool === "historyBrush" || RETOUCH_BRUSHES.has(tool)) return Object.assign(base, { kind: "pendingStroke" });
     if (tool === "text") {
       const hit = textAt(point);
@@ -26481,6 +26540,11 @@
     saveAs,
     exportImage,
     exportAllPages,
+    touchDetection: TextMask && {
+      title: detectionTitle, detect: detectOrCancel, options: detectionOptions,
+      running: () => textFind.running, selected: textSelection, remove: removeText,
+      filters: () => textStep() && typeChecks(textStep()),
+    },
     canWriteWebp,
     batchSave,
     // Use the same commands as the menus, including Studio's own floating

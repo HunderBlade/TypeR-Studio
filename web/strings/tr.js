@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "Tramı kopyala",
     "Screentone": "Tram",
     "No dot screentone found. Select a clear area with repeating dots.": "Noktalı tram bulunamadı. Tekrarlayan noktaların açıkça görüldüğü bir alan seçin.",
+    "Current line": "Geçerli satır",
+    "Favourites": "Favoriler",
+    "Draw with finger": "Parmakla çiz",
+    "Stylus only": "Yalnızca kalem",
     "Recover original": "Orijinali kurtar",
+    "Focus mode": "Odak modu",
   },
 });

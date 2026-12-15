@@ -319,7 +319,7 @@
   if (Bars) {
     const Shell = window.TypeRShell;
     const COVERS = "dialog[open], .font-menu, .menu__list--context, .brush-picker, .grad-editor, #busy:not([hidden])";
-    const wanted = () => Shell.kind === "phone" && Shell.side === "bottom";
+    const wanted = () => Shell.kind === "phone" && Shell.side === "bottom" && !root.classList.contains("touch-focus");
     let sent = "";
     let waiting = false;
     const push = () => {

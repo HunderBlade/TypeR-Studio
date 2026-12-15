@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "复制网点",
     "Screentone": "网点",
     "No dot screentone found. Select a clear area with repeating dots.": "未找到点状网点。请选择圆点规律排列且无遮挡的区域。",
+    "Current line": "当前行",
+    "Favourites": "收藏",
+    "Draw with finger": "用手指绘制",
+    "Stylus only": "仅限触控笔",
     "Recover original": "恢复原文件",
+    "Focus mode": "专注模式",
   },
 });

@@ -177,6 +177,7 @@ html[data-shell="tablet"] .tcard, html[data-sheet="right"] .tcard { flex: 0 1 44
 .tcard__text { display: -webkit-box; overflow: hidden; color: var(--text); font-size: 14px; line-height: 18px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-word; }
 html[data-sheet="right"] .tcard__text { -webkit-line-clamp: 1; }
 html.no-script .tcard__text { color: var(--muted); }
+html.no-script .tpaste-line { display: none; }
 .tcard__tap { flex: none; display: flex; align-items: center; justify-content: center; width: 46px; border-left: 1px solid var(--line); color: var(--muted); }
 .tcard__tap.is-on { color: var(--blue); }
 
@@ -531,3 +532,144 @@ html.touch #t-view-script { display: flex; flex-direction: column; padding: 0; o
 .tscript__remove { flex: none; width: auto; align-self: flex-start; color: #e8747c; }
 .tscript__remove svg { color: inherit; }
 .tline__text .text-line-ignore-prefix { opacity: 0.7; }
+
+/* The lettering row stays within the available width, including beside a dock. */
+.tctx { container-type: inline-size; }
+.tctx__actions[data-mode="text"] { padding: 0 4px; justify-content: center; gap: 3px; }
+.tquick { min-width: 44px; height: 44px; padding: 0 9px; justify-content: center; }
+.tctx .tsize { height: 44px; }
+.tctx .tsize__step, .tctx .tsize__value { height: 44px; min-width: 44px; }
+.tctx .tsize__value { max-width: 60px; overflow: hidden; }
+@container (max-width: 505px) {
+  .tquick span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tquick { padding: 0; width: 44px; }
+}
+@container (max-width: 344px) {
+  .tctx__actions[data-mode="text"] { gap: 1px; padding: 0; }
+  .tctx .tsize__value { max-width: 44px; font-size: 12px; }
+  .tctx__done { width: 44px; }
+}
+@container (max-width: 314px) {
+  .tctx__actions[data-mode="text"] { justify-content: flex-start; }
+  .tctx .tsize__step, .tctx .tsize__value, .tctx .tquick { min-width: 36px; width: 36px; }
+}
+.tctx__hint:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.tcard__mode { color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tcard__nav:last-child, html.no-script .tcard > :not(.tcard__body):not(:last-child), html.no-script .tcard__meta { display: none; }
+html.no-script .tcard__nav:last-child { display: flex; }
+html.no-script .tcard__body { padding-left: 14px; }
+html.no-script.hide-empty .tcard, html[data-sheet="dock"][data-touch-panel="script"] .tcard { display: none; }
+html.no-script.hide-empty[data-sheet="bottom"][data-shell="phone"] { --card: 0px; }
+html[data-sheet="dock"] { --sh-w: min(var(--panel-width, 360px), 40vw); }
+html[data-sheet="dock"].sheet-open { --dock: var(--sh-w); }
+.tsplit { display: none; }
+html[data-sheet="dock"] .tsplit { display: block; position: absolute; top: 0; bottom: 0; left: -20px; width: 22px; touch-action: none; cursor: ew-resize; }
+.tsplit::after { content: ""; position: absolute; right: 3px; top: 45%; height: 54px; width: 5px; background: var(--muted); border-radius: 6px; }
+html[data-shell="tablet"] .tbottom, html[data-sheet="right"] .tbottom { container-type: inline-size; }
+@container (max-width: 660px) {
+  html.touch .tbottom .tcard { flex-basis: 40%; min-width: 0; }
+  .tcard__nav { width: 40px; }
+  .tcard__nav:nth-child(4), .tcard__dot, .tcard__style { display: none; }
+}
+@container (max-width: 535px) {
+  html.touch .tbottom .tcard { display: none; }
+}
+.tfind, .tformats, .tcommand { display: flex; align-items: center; }
+.tfind, .tformats { gap: 6px; padding: 6px 10px; flex: none; }
+.tformats .btn { flex: 1; height: 44px; }
+.tsearch { width: 100%; min-width: 0; height: 44px; font-size: 16px; background: var(--ui-darker); color: var(--text); padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; }
+#t-view-more > .tsearch { position: sticky; top: 0; z-index: 1; }
+.tcommand .trow { flex: 1; min-width: 0; }
+.tpin { flex: none; width: 44px; height: 44px; font-size: 21px; color: var(--muted); }
+.tpin[aria-pressed="true"], .trow.is-picked { color: var(--blue); }
+.trow.is-picked::before { content: "✓"; }
+.tshortcuts:not(:empty) { border-bottom: 1px solid var(--line); padding-bottom: 5px; margin-bottom: 5px; }
+.tview [hidden] { display: none !important; }
+.tline:not(.tline--page) .tline__edit { display: flex; min-height: 44px; }
+.tpage__close, .sheet__close { width: 44px; height: 44px; }
+.tpage-status { color: var(--text); font-size: 12px; }
+.sheet__head { padding-top: 2px; }
+.sheet__action { min-height: 42px; }
+.texport-plan { max-height: 45dvh; white-space: pre-line; overflow: auto; overflow-wrap: anywhere; }
+.texport-progress[open] { display: flex; flex-direction: column; padding: 18px; gap: 12px; overflow-wrap: anywhere; }
+#t-detection .text-types { display: grid; width: 100%; padding: 10px; }
+#t-detection .text-types label { min-height: 44px; }
+
+/* Keep the script and the panel's live styles in one resizable tablet column. */
+html.touch.paired-styles #t-view-script { bottom: calc(var(--sh-b) + var(--sh-h) * .36); height: calc(var(--sh-h) * .64 - var(--sh-head)); }
+html.touch.paired-styles .dock--typer { visibility: visible; transform: none; height: calc(var(--sh-h) * .36); border-top: 1px solid var(--line); }
+.tfocus { display: none; }
+html.touch.touch-focus { --nav: var(--safe-b); --top: var(--safe-t); --rail: var(--safe-l); }
+html.touch.touch-focus .tbar, html.touch.touch-focus .tnav, html.touch.touch-focus[data-shell="tablet"] .tools { display: none !important; }
+html.touch.touch-focus .tfocus { display: flex; position: absolute; z-index: 8; left: 8px; top: 8px; color: white; background: rgba(32,32,32,.8); border-radius: 50%; width: 44px; height: 44px; }
+html.touch .tctx__actions[data-mode="detected"] .tact:first-child { color: var(--blue); }
+.tpage-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+html.touch.read-line[data-shell="phone"][data-sheet="bottom"]:not(.is-editing):not(.kb-open):not(.no-doc) { --card: min(160px, 24dvh); }
+html.read-line .tcard__text { display: block; overflow-y: auto; }
+
+/* Centre the form in the visible area. Only its contents scroll, so the
+   action buttons stay available while editing the last field. */
+html.touch .modal--form[open] {
+  --form-top: calc(var(--safe-t) + 10px);
+  --form-bottom: calc(var(--safe-b) + 10px);
+  --form-height: calc(var(--visible-h, 100dvh) - var(--form-top) - var(--form-bottom));
+  position: fixed;
+  inset: calc(var(--visible-y, 0px) + var(--form-top)) var(--safe-r) calc(100% - var(--visible-y, 0px) - var(--visible-h, 100dvh) + var(--form-bottom)) var(--safe-l);
+  margin: auto;
+  max-height: var(--form-height);
+  max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 20px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+}
+html.touch.dialog-keyboard .modal--form[open] { --form-bottom: 10px; }
+html.touch.dialog-keyboard.mobile-app--ios .modal--form[open] { --form-bottom: 54px; }
+html.touch .modal--form :is(.modal__head, .modal__foot) { flex: none; }
+html.touch .modal--form .modal__body { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scroll-padding: 12px; }
+html.touch .modal--form .modal__body > * { min-width: 0; }
+html.touch .modal--form .modal__body :is(select, input, textarea) { min-width: 0; max-width: 100%; font-size: 16px; }
+html.touch .modal--form .modal__foot { gap: 8px; padding: 10px 12px; }
+html.touch .modal--form .modal__foot .btn { min-width: 0; min-height: 44px; padding: 6px; white-space: normal; overflow-wrap: anywhere; border-radius: 9px; }
+html.touch .modal--form .modal__body > label:not([class]):not(:has(input[type="checkbox"])) { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+html.touch .modal--form .modal__body > .modal__hint { margin-inline-start: 0; }
+html.touch .modal--generate .modal__head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 14px; }
+html.touch .modal--generate .generate-settings { width: 44px; height: 44px; }
+html.touch .modal--generate .generate-settings svg { width: 21px; height: 21px; }
+html.touch .modal--generate .modal__body { gap: 12px; line-height: 1.4; }
+html.touch .modal--generate .modal__body input { border-radius: 8px; padding: 0 10px; }
+html.touch .modal--generate .modal__body label span { font-size: 13px; color: var(--muted); }
+
+/* Settings use a native section picker instead of a scrolling tab strip. */
+html.touch .modal--settings[open] { width: min(590px, 100vw - 20px); height: min(760px, var(--form-height)); }
+html.touch .modal--settings .modal__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+html.touch .settings__nav { flex-direction: row; align-items: center; gap: 8px; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--line); }
+html.touch .settings__nav .settings__title { display: block; margin: 0; }
+html.touch .settings__nav select { flex: 1; width: 0; height: 44px; color: var(--strong); background: var(--ui); border-radius: 9px; text-overflow: ellipsis; }
+html.touch .settings__pane { grid-template-columns: minmax(0, 1fr); padding: 12px; overscroll-behavior: contain; overflow-wrap: anywhere; scroll-padding: 14px; }
+html.touch .settings__heading { display: none; }
+html.touch .settings__pane .set__card { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; border-radius: 12px; }
+html.touch .settings__pane .set__row:not(:has(.set__switch)), html.touch .settings__pane .set__card--fields label { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+html.touch .settings__pane .set__row:has(.set__switch) { gap: 12px; grid-template-columns: minmax(0, 1fr) auto; }
+html.touch .settings__pane .set__row select { width: 100%; }
+html.touch .settings__pane .modal__hint { font-size: 13px; }
+html.touch .settings__pane .set__row input.set__switch { width: 46px; height: 28px; border-radius: 14px; }
+html.touch .settings__pane .set__switch::before { width: 24px; height: 24px; }
+html.touch .settings__pane .set__switch:checked::before { transform: translateX(18px); }
+html.touch .settings__pane :is(.btn, .icon-btn, .gensettings__advanced summary) { min-height: 44px; }
+html.touch .settings__pane .btn { max-width: 100%; white-space: normal; }
+html.touch .settings__pane .icon-btn { width: 44px; }
+html.touch .settings__pane :is(.gensettings__key, .gensettings__add, .gensettings__local, .gensettings__spent, .set__folder, .themes__actions) { flex-wrap: wrap; }
+html.touch .settings__pane .gensettings__key input { flex-basis: calc(100% - 52px); }
+html.touch .settings__pane .gensettings__key a { display: inline-flex; align-items: center; min-height: 36px; font-size: 14px; }
+html.touch .settings__pane .gensettings__add input { flex-basis: 135px; height: 44px; }
+html.touch .settings__pane .gensettings__prompt { grid-template-columns: minmax(0, 1fr); }
+html.touch .settings__pane .gensettings__prompt button { min-height: 40px; text-align: start; font-size: 14px; }
+html.touch .settings__pane .gensettings__prompt textarea { height: min(190px, 30dvh); }
+html.touch.short-viewport .modal--form[open] { --form-top: 4px; --form-bottom: 6px; }
+html.touch.short-viewport .modal--form .modal__foot, html.touch.short-viewport .settings__nav { padding-block: 4px; }
+html.touch.short-viewport .modal--generate .modal__body:has(input) p, html.touch.short-viewport .modal--generate .modal__body label span { display: none; }
+html.touch.short-viewport .modal--generate .modal__body { padding-block: 4px; }
+@media (max-width: 390px) {
+  html.touch .settings__nav .settings__title { display: none; }
+}

@@ -2082,6 +2082,11 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "Salin raster titik",
     "Screentone": "Raster titik",
     "No dot screentone found. Select a clear area with repeating dots.": "Raster titik tidak ditemukan. Pilih area yang jelas dengan titik berulang.",
+    "Current line": "Baris saat ini",
+    "Favourites": "Favorit",
+    "Draw with finger": "Gambar dengan jari",
+    "Stylus only": "Hanya stylus",
     "Recover original": "Pulihkan berkas asli",
+    "Focus mode": "Mode fokus",
   },
 });
