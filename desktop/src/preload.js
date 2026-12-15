@@ -1,8 +1,8 @@
 // All the page can ask of the app. There's no file access here on purpose: the page goes through
 // the same pickers and handles as in a browser, so a download from the site can do no more here.
 // The exceptions: reading, never writing, the Photoshop plugin's settings files, at fixed places,
-// installing a font in the user's own font folder and reading new or changed files from the
-// computer's font folders, and
+// installing a font in the user's own folder, reading indexed Windows font files and files
+// added to font folders while the app is open, and
 // opening in Photoshop the PSD files the page already holds, in the Photoshop found or the one the
 // user picked in the system's own dialog.
 

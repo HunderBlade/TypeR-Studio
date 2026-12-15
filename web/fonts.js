@@ -79,6 +79,11 @@
     // sameFont finds it from then on
     const listed = known ? null : firstNamed(indexOf().listed, ps, family, style);
     if (listed && listed.postScriptName !== ps) {
+      // The live list may have an exact match that the snapshot lacks. Never
+      // commit to a different PSD spelling before that check has finished.
+      if (pendingList && installedData.get(listed.postScriptName)?.cached) {
+        return pendingList.catch(() => null).then(() => ensure(ps, fullName, family, style));
+      }
       const promise = ensure(listed.postScriptName).then((loaded) => {
         if (loaded && sameFont(ps)) missing.delete(ps);
         else missing.add(ps);
@@ -101,9 +106,23 @@
       } catch (error) {
         // Listing a font and loading it by name use different Chromium lookups.
         if (windowsFile) throw error;
+        // A font added outside the watched folders might not be in the snapshot.
+        if (!installedData.has(ps) && pendingList) {
+          await pendingList;
+          const fresh = !installedData.has(ps) && firstNamed(indexOf().listed, ps, family, style);
+          if (fresh && fresh.postScriptName !== ps && await ensure(fresh.postScriptName)) {
+            missing.delete(ps);
+            localFailures.delete(ps);
+            return true;
+          }
+        }
         src = await bytesOf({ source: "local", postScriptName: ps });
         if (!src) throw error;
         face = await new FontFace(css, src).load();
+        // Registration can change while the file itself stays untouched.
+        const entry = installedData.get(ps);
+        if (!entry) throw error;
+        if (entry.cached) entry.recovered = face;
       }
       const listed = fonts.get(ps);
       if (listed?.ready) return true;
@@ -307,11 +326,15 @@
     const descriptors = { featureSettings: features };
     if (font.source === "builtin") Object.assign(descriptors, { weight: String(font.weight), style: font.italic ? "italic" : "normal" });
     const face = new FontFace(css, source, descriptors);
+    const entry = installedData.get(font.postScriptName);
+    if (entry?.recovered && font.source === "local") (entry.variants ||= new Map()).set(css, face);
     face.load().then(() => {
+      if (entry?.revoked) return;
       document.fonts.add(face);
       twins.set(css, true);
       changed();
     }, (error) => {
+      if (entry?.revoked) return;
       console.warn("TypeR web: could not make a font's twin", css, error);
       twins.set(css, false);
     });
@@ -326,9 +349,9 @@
     const ps = font.postScriptName;
     const entry = font.source === "local" ? installedData.get(ps) : null;
     if (entry?.windowsFile) return Promise.resolve(entry.windowsFile);
-    if (!entry || typeof entry.blob !== "function") return null;
+    if (!entry?.cached && typeof entry?.blob !== "function") return null;
     // A collection holds several fonts: this one is found by its name
-    return entry.blob().then((blob) => blob.arrayBuffer()).then((buffer) => {
+    return installedBytes(ps, entry).then((buffer) => {
       const parts = splitCollection(buffer);
       if (parts.length === 1 && parts[0] === buffer) return buffer;
       const candidates = parts.flatMap((part) => {
@@ -642,7 +665,7 @@
       if (!found) return;
       measures.set(ps, found);
       changed();
-    }).catch(() => null);
+    }).catch(() => { measures.delete(ps); });
     return null;
   };
 
@@ -656,7 +679,7 @@
     if (!bytes) return Promise.resolve();
     const reading = bytes.then((buffer) => {
       if (buffer) fileNamed(ps, readNames(buffer));
-    }).catch(() => null);
+    }).catch(() => { namesRead.delete(ps); });
     namesRead.set(ps, reading);
     return reading;
   };
@@ -738,42 +761,186 @@
     return Array.from(changedWindowsFiles.values()).flatMap(({ entries }) => entries);
   };
 
+  // A launch can use the previous list while Chromium enumerates. Keep this apart
+  // from imported fonts. Only names and fingerprints go into the profile.
+  let cacheDb;
+  const inCache = async (key, value) => {
+    if (!cacheDb) cacheDb = new Promise((resolve, reject) => {
+      const request = indexedDB.open("typer-web-installed-v1", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("cache");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error("Font cache blocked"));
+    });
+    const db = await cacheDb;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("cache", value === undefined ? "readonly" : "readwrite");
+      const store = tx.objectStore("cache");
+      const request = value === undefined ? store.get(key) : store.put(value, key);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  };
+  const digest = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let fingerprint;
+  const fileFingerprint = async () => {
+    if (!initialWindowsFiles?.size) return null;
+    const files = Array.from(initialWindowsFiles).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return digest(new TextEncoder().encode(JSON.stringify([navigator.userAgent, navigator.language, files])));
+  };
+  const cachedList = async () => {
+    const stamp = await fingerprint;
+    if (!stamp) return null;
+    const saved = await inCache("catalog");
+    const valid = (face) => face?.postscriptName && [face.postscriptName, face.family, face.fullName, face.style]
+      .every((name) => typeof name === "string");
+    if (saved?.stamp !== stamp || !Array.isArray(saved.faces) || !saved.faces.length || !saved.faces.every(valid)) return null;
+    return saved.faces.map(({ postscriptName, family, fullName, style }) => ({ postscriptName, family, fullName, style, cached: true }));
+  };
+  const saveList = async (entries) => {
+    const stamp = await fingerprint;
+    if (!stamp) return;
+    const faces = entries.map(({ postscriptName, family, fullName, style }) => ({ postscriptName, family, fullName, style }));
+    await inCache("catalog", { stamp, faces });
+  };
+
+  // Learn only from bytes Chromium actually returned for this exact face. A size
+  // match narrows the search, never authorizes a font. Ambiguous or stale data
+  // falls back to the real enumeration, including for metrics and PSD names.
+  const learned = new Set();
+  const rememberBytes = async (ps, buffer) => {
+    const stamp = await fingerprint;
+    if (!stamp || learned.has(ps)) return;
+    learned.add(ps);
+    await inCache("font/" + ps, { stamp, size: buffer.byteLength, hash: await digest(buffer) });
+  };
+  const verifiedBytes = async (ps) => {
+    const record = await inCache("font/" + ps);
+    if (!record || record.stamp !== await fingerprint) return null;
+    let tried = 0;
+    for (const [id, revision] of initialWindowsFiles) {
+      if (!revision.startsWith(record.size + "/")) continue;
+      if (++tried > 4) break;
+      const bytes = await window.TypeRDesktop.readWindowsFont(id, revision);
+      if (bytes && bytes.byteLength === record.size && await digest(bytes) === record.hash) return new Uint8Array(bytes).buffer;
+    }
+    return null;
+  };
+  const installedBytes = async (ps, entry) => {
+    if (entry.cached) {
+      const verified = await verifiedBytes(ps).catch(() => null);
+      if (verified && installedData.get(ps) === entry) return verified;
+      await pendingList;
+      entry = installedData.get(ps);
+      if (entry?.windowsFile) return entry.windowsFile;
+      if (!entry?.blob) throw new Error("No installed font data for " + ps);
+    }
+    const buffer = await (await entry.blob()).arrayBuffer();
+    if (fingerprint) rememberBytes(ps, buffer).catch(() => {});
+    return buffer;
+  };
+
+  // Start the first Windows scan early, but publish names only after restore
+  // has registered the user's own files. Focus, refresh and startup share it.
+  const beginScan = (recent = scanWindowsFiles()) => Promise.allSettled([window.queryLocalFonts(), recent]);
+  const prepareInstalled = async () => {
+    const desktop = window.TypeRDesktop;
+    if (desktop?.platform !== "windows" || !desktop.windowsFontFiles || !desktop.readWindowsFont ||
+        !canListInstalled() || !navigator.permissions || document.visibilityState !== "visible") return null;
+    const access = await navigator.permissions.query({ name: "local-fonts" });
+    if (access.state !== "granted" || document.visibilityState !== "visible") return null;
+    const recent = scanWindowsFiles();
+    const live = beginScan(recent);
+    fingerprint = recent.then(fileFingerprint).catch(() => null);
+    const cached = cachedList().catch(() => null);
+    return { live, cached, access };
+  };
+  let prepared = prepareInstalled().catch(() => null);
   let installedListed = false;
   let installedScan = null;
+  let pendingList = null;
   const scanInstalled = async () => {
-    const [system, recent] = await Promise.allSettled([window.queryLocalFonts(), scanWindowsFiles()]);
+    const early = await prepared;
+    prepared = null;
+    const [system, recent] = await (early ? early.live : beginScan());
     if (recent.status === "rejected") console.warn("TypeR Studio: could not check Windows font files", recent.reason);
+    if (early && early.access.state !== "granted") return 0;
+    if (early && system.status === "fulfilled") saveList(system.value).catch(() => {});
     const entries = new Map((system.value || []).map((entry) => [entry.postscriptName, entry]));
     for (const entry of recent.value || []) entries.set(entry.postscriptName, entry);
-    if (!entries.size) {
-      if (system.status === "rejected") throw system.reason;
-      return 0;
-    }
-    const first = !installedListed;
-    installedListed = true;
+    if (!entries.size && system.status === "rejected") throw system.reason;
     let removed = false;
     for (const [ps, entry] of installedData) {
-      if (recent.status !== "fulfilled" || !entry.windowsFile || entries.has(ps)) continue;
+      const stale = (entry.cached && system.status === "fulfilled") || (entry.windowsFile && recent.status === "fulfilled");
+      if (!stale || entries.has(ps)) continue;
       installedData.delete(ps);
       const font = fonts.get(ps);
-      if (font?.source === "local" && !font.ready) {
+      // A disabled Windows font may still be readable on disk. Revoke just
+      // the provisional byte load, preserving imports and successful local().
+      if (entry.recovered) {
+        entry.revoked = true;
+        document.fonts.delete(entry.recovered);
+        for (const [css, face] of entry.variants || []) {
+          document.fonts.delete(face);
+          twins.delete(css);
+        }
+      }
+      if (entry.recovered && font?.source === "local") {
+        measures.delete(ps);
+        namesRead.delete(ps);
+        fileNames.delete(ps);
+        alternates.delete(ps);
+        missing.add(ps);
+        localFailures.set(ps, [font.name, font.family, font.style]);
+      }
+      if (font?.source === "local" && (!font.ready || entry.recovered)) {
         drop(ps);
         removed = true;
       }
     }
+    if (!entries.size) {
+      if (removed) changed();
+      return 0;
+    }
+    const first = !installedListed;
+    installedListed = true;
     addInstalled(entries, first || removed);
+    return entries.size;
+  };
+  const retryFailed = async (count) => {
+    if (!count) return 0;
     const failed = Array.from(localFailures);
     localFailures.clear();
     await Promise.all(failed.map(([ps, names]) => {
       missing.delete(ps);
       return ensure(ps, ...names);
     }));
-    return entries.size;
+    return count;
   };
   const useInstalled = () => {
     if (!canListInstalled()) return Promise.resolve(0);
-    if (!installedScan) installedScan = scanInstalled().finally(() => { installedScan = null; });
+    if (!installedScan) {
+      // A byte request can wait for publication, never for its own retry.
+      pendingList = scanInstalled().finally(() => { pendingList = null; });
+      installedScan = pendingList.then(retryFailed).finally(() => { installedScan = null; });
+    }
     return installedScan;
+  };
+  const restoreInstalled = async () => {
+    const early = await prepared;
+    if (early) {
+      const faces = await Promise.race([early.live.then(() => null), early.cached]);
+      if (early.access.state !== "granted" || document.visibilityState !== "visible") return;
+      if (faces && !installedListed) {
+        installedListed = true;
+        useInstalled().catch((error) => console.warn("TypeR: could not refresh installed fonts", error));
+        addInstalled(faces, true);
+        await retryFailed(faces.length);
+        return;
+      }
+    }
+    await useInstalled();
   };
 
   /* ------------------------ fonts installed while TypeR is open ------------------------ */
@@ -1154,7 +1321,7 @@
     if (canListInstalled() && navigator.permissions) {
       const status = await navigator.permissions.query({ name: "local-fonts" }).catch(() => null);
       if (status && status.state === "granted" && document.visibilityState !== "hidden") {
-        await useInstalled().catch((error) => console.warn("TypeR: could not list installed fonts at startup", error));
+        await restoreInstalled().catch((error) => console.warn("TypeR: could not list installed fonts at startup", error));
       }
     }
     changed();

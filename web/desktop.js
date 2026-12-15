@@ -642,6 +642,9 @@
       if (document.visibilityState !== "visible") return;
       if (!afterShowing && Date.now() - fontsAsked < 5000) return;
       fontsAsked = Date.now();
+      // refreshInstalled already queries a listed system. Only a hidden start
+      // needs an explicit first listing when the window becomes visible.
+      if (window.TypeRFonts.installedListed()) return lookForFonts();
       window.TypeRFonts.useInstalled().catch((error) => {
         fontsAsked = 0;
         console.warn("TypeR Studio: could not refresh installed fonts", error);

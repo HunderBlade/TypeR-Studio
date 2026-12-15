@@ -36,13 +36,15 @@ const main = async () => {
     const poll = { polling: 100, timeout: 30000 };
     await page.route(/^https?:/, (route) => route.abort());
     await page.addInitScript(() => {
-      const state = { hidden: true, allowArialBytes: false, queries: 0 };
+      const phase = sessionStorage.getItem("fontTest");
+      const state = { hidden: !phase, allowArialBytes: phase === "train", queries: 0 };
       window.fontTest = state;
       localStorage.setItem("typer.web.textTool", JSON.stringify({ font: "ArialMT", family: "Arial", style: "Regular" }));
       Object.defineProperty(document, "visibilityState", { get: () => state.hidden ? "hidden" : "visible" });
       const original = window.queryLocalFonts.bind(window);
       window.queryLocalFonts = async () => {
         state.queries++;
+        if (phase === "warm" && state.queries === 1) await new Promise(resolve => { state.resume = resolve; });
         if (state.hidden) throw new DOMException("Page needs to be visible.", "SecurityError");
         const omitted = new Set(["Tahoma", "Cambria", "CambriaMath"]);
         return (await original()).filter((entry) => !omitted.has(entry.postscriptName)).map((entry) => {
@@ -131,6 +133,63 @@ const main = async () => {
     });
     assert.equal(collection, true);
     console.log("ok the Windows refresh loads distinct faces from one TrueType collection");
+
+    // The just-added files invalidate any older catalog. Train from real Chromium
+    // bytes, then withhold the next enumeration and fail every Arial local() call.
+    await page.evaluate(() => sessionStorage.setItem("fontTest", "train"));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.TypeRApp?.booted && TypeRFonts.get("ArialMT")?.ready, null, poll);
+    const sha = async () => {
+      const buffer = TypeRFonts.get("ArialMT").src;
+      if (!(buffer instanceof ArrayBuffer)) return null;
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)));
+    };
+    const expected = await page.evaluate(sha);
+    assert.equal(expected?.length, 32);
+    await page.waitForFunction(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("typer-web-installed-v1");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const store = db.transaction("cache").objectStore("cache");
+        const get = (key) => new Promise((resolve, reject) => {
+          const request = store.get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const [list, face] = await Promise.all([get("catalog"), get("font/ArialMT")]);
+        return face?.hash && list?.stamp === face.stamp;
+      } finally {
+        db.close();
+      }
+    }, null, poll);
+    // A deliberately imported face takes precedence over both lists.
+    const imported = await page.evaluate(async () => {
+      const buffer = await TypeRFonts.editingBuffer("Arial-BoldMT");
+      const result = await TypeRFonts.addFiles([{ name: "test-bold.ttf", buffer }]);
+      return !result.notKept.length && result.added[0]?.postScriptName;
+    });
+    assert.equal(imported, "Arial-BoldMT");
+    await page.evaluate(() => sessionStorage.setItem("fontTest", "warm"));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.TypeRApp?.booted && fontTest.resume, null, poll);
+    assert.equal(await page.evaluate(() => fontTest.queries), 1);
+    assert.equal(await page.evaluate(() => TypeRFonts.isMissing("ArialMT")), false);
+    assert.deepEqual(await page.evaluate(sha), expected);
+    assert.equal(await page.evaluate(async () => {
+      await TypeRFonts.ensure("Arial-BoldMT");
+      return TypeRFonts.get("Arial-BoldMT").source;
+    }), "file");
+    await page.evaluate(async () => {
+      fontTest.resume();
+      await TypeRFonts.useInstalled();
+    });
+    assert.deepEqual(await page.evaluate(sha), expected);
+    assert.equal(await page.evaluate(() => TypeRFonts.get("Arial-BoldMT").source), "file");
+    console.log("ok imported Arial Bold retains priority over both lists");
+    console.log("ok the warm editor recovers the exact Arial bytes before the live list and retains them afterwards");
   } finally {
     if (app) await app.close();
     const resolved = fs.realpathSync(work);
