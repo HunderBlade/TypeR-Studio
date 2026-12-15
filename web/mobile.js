@@ -236,17 +236,33 @@
   // One at a time, when several come at once.
   let saving = Promise.resolve();
   const saveBlob = (blob, name) => {
-    saving = saving.then(async () => {
-      try {
-        const handle = await window.showSaveFilePicker({ suggestedName: name });
-        const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-      } catch (error) {
-        if (error.name !== "AbortError") console.error("TypeR Studio: could not save", name, error);
-      }
+    const pending = saving.then(async () => {
+      const handle = await window.showSaveFilePicker({ suggestedName: name });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
     });
-    return saving;
+    saving = pending.catch(() => {});
+    return pending;
+  };
+  const recover = async () => {
+    if (!can("recoveries")) return;
+    const { T, dialog, toast, fill } = window.TypeRApp;
+    const { entries } = await ask("recoveries");
+    for (const entry of entries) {
+      if (!await dialog({ title: T("Recover original"), body: entry.name, ok: T("Save As…") })) break;
+      try {
+        const response = await fetch(Capacitor.convertFileSrc(entry.path));
+        if (!response.ok) throw new Error(entry.name);
+        const blob = await response.blob();
+        if (!blob.size) throw new Error(entry.name);
+        await saveBlob(blob, "TypeR-" + entry.name);
+        await ask("recovered", { id: entry.id });
+      } catch (error) {
+        if (error.name !== "AbortError") toast(fill(T("Could not save: {error}"), { error: error.message }), true);
+        break;
+      }
+    }
   };
   if (can("createFile")) {
     const click = HTMLAnchorElement.prototype.click;
@@ -384,8 +400,15 @@
   whenBooted(() => {
     if (!can("opened")) return;
     Native.addListener("open", ({ files }) => openGiven(files));
+    if (can("recoveries")) {
+      const offer = () => {
+        if (document.querySelector("dialog[open]")) return setTimeout(offer, 1000);
+        recover().catch(console.error);
+      };
+      setTimeout(offer, 1200);
+    }
     Native.opened().then(({ files }) => openGiven(files)).catch((error) => console.error(error));
   });
 
-  window.TypeRMobile = { platform, saveBlob };
+  window.TypeRMobile = { platform, saveBlob, recover };
 })();

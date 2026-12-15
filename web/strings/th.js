@@ -2082,5 +2082,6 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "คัดลอกสกรีนโทน",
     "Screentone": "สกรีนโทน",
     "No dot screentone found. Select a clear area with repeating dots.": "ไม่พบสกรีนโทนแบบจุด เลือกบริเวณที่มีจุดเรียงซ้ำกันอย่างชัดเจน",
+    "Recover original": "กู้คืนต้นฉบับ",
   },
 });

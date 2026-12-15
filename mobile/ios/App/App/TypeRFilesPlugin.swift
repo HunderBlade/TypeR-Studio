@@ -16,7 +16,7 @@ public class TypeRFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
     public let identifier = "TypeRFilesPlugin"
     public let jsName = "TypeRFiles"
     public let pluginMethods: [CAPPluginMethod] = [
-        "pickFiles", "pickFolder", "createFile", "stat", "read", "release", "writeBegin", "writeChunk", "writeEnd", "writeAbort",
+        "pickFiles", "pickFolder", "createFile", "stat", "read", "release", "writeBegin", "writeChunk", "writeEnd", "writeAbort", "recoveries", "recovered",
         "access", "same", "list", "child", "resolve", "opened", "setBackground"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
@@ -55,6 +55,8 @@ public class TypeRFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
         try? files.removeItem(at: scratch("read"))
         try? files.removeItem(at: scratch("write"))
         try? files.removeItem(at: scratch("new"))
+        let staged = (try? files.contentsOfDirectory(at: recovery, includingPropertiesForKeys: nil)) ?? []
+        for url in staged where url.pathExtension == "partial" { try? files.removeItem(at: url) }
     }
 
     private func scratch(_ name: String) -> URL {
@@ -283,16 +285,44 @@ public class TypeRFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
     // The file is written over where it is, so that it stays the same file for the system: a
     // new file in its place would no longer be the one the user gave the app. What it held is
     // set aside first, and put back if the writing fails halfway.
+    // Outside the scratch directory: a killed app must leave the original available.
+    private var recovery: URL {
+        files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("TypeRRecovery")
+    }
+
+    @objc func recoveries(_ call: CAPPluginCall) {
+        work.async {
+            let folders = (try? self.files.contentsOfDirectory(at: self.recovery, includingPropertiesForKeys: nil)) ?? []
+            let entries = folders.compactMap { folder -> [String: String]? in
+                guard UUID(uuidString: folder.lastPathComponent) != nil,
+                      let file = (try? self.files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))?.first else { return nil }
+                return ["id": folder.lastPathComponent, "name": file.lastPathComponent, "path": file.path]
+            }
+            call.resolve(["entries": entries])
+        }
+    }
+
+    @objc func recovered(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), UUID(uuidString: id) != nil else { return call.reject("Invalid id") }
+        work.async {
+            do {
+                try self.files.removeItem(at: self.recovery.appendingPathComponent(id))
+                call.resolve()
+            } catch { self.fail(call, error) }
+        }
+    }
+
     @objc func writeEnd(_ call: CAPPluginCall) {
         work.async {
             guard let id = call.getString("id"), let write = self.writes.removeValue(forKey: id) else {
                 call.reject("No such write.")
                 return
             }
-            let backup = write.temporary.appendingPathExtension("before")
+            let folder = self.recovery.appendingPathComponent(id)
+            var retainBackup = false
             defer {
                 try? self.files.removeItem(at: write.temporary)
-                try? self.files.removeItem(at: backup)
+                if !retainBackup { try? self.files.removeItem(at: folder) }
             }
             do {
                 try write.handle.close()
@@ -301,11 +331,24 @@ public class TypeRFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
                     var refused: NSError?
                     NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &refused) { place in
                         do {
-                            let kept = (try? self.files.copyItem(at: place, to: backup)) != nil
+                            let backup = folder.appendingPathComponent(place.lastPathComponent)
+                            let original = try self.files.attributesOfItem(atPath: place.path)
+                            let keep = (original[.size] as? NSNumber)?.int64Value != 0
+                            if keep {
+                                let stage = self.recovery.appendingPathComponent(id + ".partial")
+                                try self.files.createDirectory(at: stage, withIntermediateDirectories: true)
+                                defer { try? self.files.removeItem(at: stage) }
+                                try self.files.copyItem(at: place, to: stage.appendingPathComponent(place.lastPathComponent))
+                                try self.files.moveItem(at: stage, to: folder)
+                                retainBackup = true
+                            }
                             do {
                                 try self.pour(write.temporary, into: place)
                             } catch {
-                                if kept { try? self.pour(backup, into: place) }
+                                if keep {
+                                    try self.pour(backup, into: place)
+                                    retainBackup = false
+                                }
                                 throw error
                             }
                         } catch {
@@ -315,6 +358,7 @@ public class TypeRFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
                     if let error = refused ?? failure { throw error }
                     return try self.facts(url)
                 }
+                retainBackup = false
                 call.resolve(facts)
             } catch {
                 self.fail(call, error)

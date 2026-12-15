@@ -2082,5 +2082,6 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Copy Screentone": "Punktraster kopieren",
     "Screentone": "Punktraster",
     "No dot screentone found. Select a clear area with repeating dots.": "Kein Punktraster gefunden. Wähle einen klaren Bereich mit sich wiederholenden Punkten aus.",
+    "Recover original": "Original wiederherstellen",
   },
 });
