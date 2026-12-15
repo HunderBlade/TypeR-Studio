@@ -264,6 +264,14 @@
     const wanted = settings.models?.[service];
     return wanted && modelsOf(settings, service).some(([id]) => id === wanted) ? wanted : SERVICES[service].models[0][0];
   };
+  // Nano Banana is also sold under Gemini image IDs. Match the actual model, including
+  // custom edit endpoints, without enabling whole-page uploads for other models.
+  const supportsOneGeneration = (settings) => {
+    const model = modelOf(settings);
+    const id = settings.service === "fal" ? model.replace(/^[^/]+\//, "").replace(/\/edit$/, "") : model;
+    return /^(?:gemini-)?nano-banana(?:-[\w.-]+)?$/.test(id)
+      || /^gemini-(?:2\.5-flash|3-pro|3\.1-flash(?:-lite)?)-image(?:-[\w.-]+)?$/.test(id);
+  };
   // A model as people find it: fal.ai's page address or its slug ("fal-ai/flux-pro/kontext"),
   // Google's id ("gemini-3-pro-image", or "models/…"). Null when it can't be one.
   const slugOf = (service, text) => {
@@ -648,27 +656,26 @@
   };
   const produce = async ({ settings, prompt, wholePage, canvas, mask, ratio, size, signal, onCost, onProgress }, run) => {
     const service = settings.service;
+    const model = modelOf(settings);
+    // Only replace the automatic instruction. A prompt typed for one edit still wins.
+    const pagePrompt = wholePage && supportsOneGeneration(settings) ? settings.oneGenerationPrompt || GEMINI_DEFAULT_PROMPT : "";
     if (service === "adobe") {
-      const model = modelOf(settings);
       const words = String(prompt || "").trim();
       if (model === "firefly-fill" && run) run.facts({ prompt: words });
-      const asked = model !== "firefly-fill" ? askedFor(prompt, model.startsWith("gpt-image-") ? MASK_PROMPT : DEFAULT_PROMPT, run) : words;
+      const asked = model !== "firefly-fill" ? askedFor(prompt, model.startsWith("gpt-image-") ? MASK_PROMPT : pagePrompt || DEFAULT_PROMPT, run) : words;
       return viaAdobe({ model, canvas, mask, prompt: asked, size, signal });
     }
     if (service === "gemini") {
-      // Only replace the automatic instruction. A prompt typed for one edit still wins.
-      const fallback = wholePage ? settings.oneGenerationPrompt || GEMINI_DEFAULT_PROMPT : GEMINI_EDIT + DEFAULT_PROMPT;
-      return viaGeminiApp({ model: modelOf(settings), canvas, prompt: askedFor(prompt, fallback, run, GEMINI_EDIT), signal });
+      const fallback = pagePrompt || GEMINI_EDIT + DEFAULT_PROMPT;
+      return viaGeminiApp({ model, canvas, prompt: askedFor(prompt, fallback, run, GEMINI_EDIT), signal });
     }
     if (isLocal(service)) {
-      const model = modelOf(settings);
       if (!isFlux(model)) return viaLocal({ canvas, mask, signal, onProgress });
       return viaFlux({ model, canvas, mask, prompt: askedFor(prompt, FLUX_PROMPT, run), signal, onProgress });
     }
     const key = (settings.keys[service] || "").trim();
     if (!key) throw new GenerativeError("nokey");
-    const model = modelOf(settings);
-    const asked = askedFor(prompt, takesMask(service, model) ? MASK_PROMPT : DEFAULT_PROMPT, run);
+    const asked = askedFor(prompt, takesMask(service, model) ? MASK_PROMPT : pagePrompt || DEFAULT_PROMPT, run);
     const image = await encode(canvas);
     const masked = mask && takesMask(service, model) ? await encodeMask(mask) : null;
     const via = service === "fal" ? viaFal : viaGoogle;
@@ -1120,5 +1127,5 @@
     }
   };
 
-  window.TypeRGenerative = { SERVICES, DEFAULT_PROMPT, GEMINI_DEFAULT_PROMPT, LOCAL_SIZE, LAMA_SIZE, load, save, modelOf, modelsOf, slugOf, ready, isLocal, isFlux, takesPrompt, fixedSize, drawsInPlace, longestFor, contextFor, pixelsFor, shapesFor, localReady, localDownload, localStatus, localRemove, localModelStatus, localInstall, localDownloading, ratiosFor, generate, GenerativeError, qualitiesOf, qualityOf, priceOf, costOf, refreshPrices, spent, resetSpent, adobeStatus, adobeConnect, adobeDisconnect, adobeCredits, geminiStatus, geminiConnect, geminiDisconnect, geminiUsage, geminiCost };
+  window.TypeRGenerative = { SERVICES, DEFAULT_PROMPT, GEMINI_DEFAULT_PROMPT, LOCAL_SIZE, LAMA_SIZE, load, save, modelOf, modelsOf, supportsOneGeneration, slugOf, ready, isLocal, isFlux, takesPrompt, fixedSize, drawsInPlace, longestFor, contextFor, pixelsFor, shapesFor, localReady, localDownload, localStatus, localRemove, localModelStatus, localInstall, localDownloading, ratiosFor, generate, GenerativeError, qualitiesOf, qualityOf, priceOf, costOf, refreshPrices, spent, resetSpent, adobeStatus, adobeConnect, adobeDisconnect, adobeCredits, geminiStatus, geminiConnect, geminiDisconnect, geminiUsage, geminiCost };
 })();

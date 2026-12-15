@@ -6856,11 +6856,11 @@
   // prompt, or none to take the text out and redraw what it hid. The picture comes from the
   // person's own key, at Google (Gemini) or fal.ai, and lands on a new layer, aligned on the page.
   const gen = { open: false, prompt: "", focus: false };
-  const oneGeneration = (account) => account?.service === "gemini" && account.oneGeneration;
-  const oneGenerationHint = () => T("Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.");
+  const oneGeneration = (account) => Boolean(account?.oneGeneration && Gen.supportsOneGeneration(account));
+  const oneGenerationHint = () => T("Save credits by sending the whole page to Nano Banana once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.");
   const toggleOneGeneration = () => {
     const account = Gen.load();
-    if (account.service !== "gemini") return;
+    if (!Gen.supportsOneGeneration(account)) return;
     account.oneGeneration = !account.oneGeneration;
     if (!Gen.save(account)) toast(keyNotKeptText(), true);
     else refreshDetectedMargin(account);
@@ -6871,7 +6871,7 @@
   const generationControls = () => {
     const model = genModelButton();
     const account = Gen.load();
-    if (account.service !== "gemini") return [model];
+    if (!Gen.supportsOneGeneration(account)) return [model];
     const label = document.createElement("label");
     label.className = "ctxbar__once";
     label.title = [oneGenerationHint(), keyLabel(setupKeysOf("One Generation"))].filter(Boolean).join(" · ");
@@ -7005,6 +7005,7 @@
       else if (Math.abs(one.large - one.usd) > 1e-9) price.textContent = fill(T("{price} per picture, {large} for a large selection (sent at 2K)."), { price: money(one.usd), large: money(one.large) });
       else price.textContent = fill(T("{price} per picture."), { price: money(one.usd) });
       showLocal();
+      showOnce();
     };
     // A model on this device: whether it's downloaded, with a button to download it ahead of the
     // first fill or to free its room, and the download's progress while it runs
@@ -7124,7 +7125,6 @@
       quality[modelSelect.value] = qualitySelect.value;
       showModels();
     });
-    showModels();
     // What it has cost so far, on this device
     const total = hint("");
     total.className = "modal__hint gensettings__spent";
@@ -7402,12 +7402,12 @@
     });
     switches.appendChild(advanced);
     const showOnce = () => {
-      onceSwitch.parentElement.hidden = service !== "gemini";
-      advanced.hidden = service !== "gemini" || !onceSwitch.checked;
+      const supported = Gen.supportsOneGeneration({ service, models, custom });
+      onceSwitch.parentElement.hidden = !supported;
+      advanced.hidden = !supported || !onceSwitch.checked;
     };
     onceSwitch.addEventListener("change", showOnce);
-    serviceSelect.addEventListener("change", showOnce);
-    showOnce();
+    showModels();
     const tonesSwitch = addSwitch(T("Match the page's tones"), T("Adapts the generated area's brightness to the page."), saved.matchTones !== false);
     pane.appendChild(switches);
     // The keys, one per service
@@ -7558,6 +7558,7 @@
       case "adobejob": return T("Adobe lost this generation on its side, often for a moment. Try again, or choose fal.ai or Google in Generative Fill's settings.");
       case "download": return fill(T("{model} couldn't be downloaded. Check the connection and try again."), { model: modelName(settings) }) + detail;
       case "local": return (Gen.isFlux(Gen.modelOf(settings)) ? fill(T("{model} couldn't run on this computer."), { model: modelName(settings) }) : IN_APP ? T("LaMa Manga couldn't run on this device.") : T("LaMa Manga couldn't run in this browser.")) + detail;
+      case "nokey": return fill(T("{service} needs an API key."), { service });
       case "key": return fill(T("{service} refused the key. Check it in Generative Fill's settings."), { service }) + detail;
       case "quota": return fill(T("{service} says the quota or the balance is used up."), { service }) + detail;
       case "blocked": return T("The model refused this picture or this prompt.") + detail;
@@ -7623,10 +7624,10 @@
       renderGenTray();
       return;
     }
-    // A One Generation batch can start offline. Only pages that need Gemini
+    // A One Generation batch can start offline. Only pages that need the model
     // get the tray's reconnect and retry actions.
     if (job.wholePage && !Gen.ready(job.account)) {
-      const kind = "googleauth";
+      const kind = job.account.service === "gemini" ? "googleauth" : job.account.service === "adobe" ? "adobeauth" : "nokey";
       Object.assign(job, { state: "failed", kind, message: generativeMessage({ kind }, job.account) });
       renderGenTray();
       return;
@@ -7732,7 +7733,7 @@
     });
     const active = genJobs.filter((job) => job.state === "drawing" || job.state === "aligning");
     let running = active.length;
-    // Gemini serves one request at a time. Leave the other pages as selections until needed.
+    // Only keep one full page in memory for generation and alignment at a time.
     let pageRunning = active.some((job) => job.wholePage);
     const now = Date.now();
     let next = Infinity;
@@ -8124,7 +8125,7 @@
     schedule(false);
   };
   // Check even tiny marks before deciding the entire selection can be painted locally.
-  // If any part needs drawing, keep the page and the original selection intact for Gemini.
+  // If any part needs drawing, keep the page and the original selection intact for the model.
   const onePageTargets = (doc, selection, mask) => {
     const target = selection || ops.fullMaskSelection(mask, "text", doc);
     if (!target) return { plain: [], targets: [] };
@@ -8542,7 +8543,8 @@
           if (app.docs.includes(job.doc)) {
             actions.appendChild(iconButton("redo", T("Try again"), false, () => {
               // Retrying a whole page must never send it to a different service.
-              const account = job.wholePage ? job.account : Gen.load();
+              const current = Gen.load();
+              const account = job.wholePage ? { ...job.account, keys: current.keys } : current;
               Object.assign(job, { state: "waiting", message: "", kind: "", cost: null, started: 0, ended: 0, percent: 0, download: null, controller: new AbortController(), account });
               startJobs();
               renderGenTray();
@@ -8806,8 +8808,9 @@
     });
     return list;
   };
-  const accountFor = (choice) => {
+  const accountFor = (choice, once) => {
     const account = Gen.load();
+    account.oneGeneration = once;
     const at = String(choice).indexOf("|");
     const service = at > 0 ? choice.slice(0, at) : "";
     if (!Gen.SERVICES[service]) return account;
@@ -8819,9 +8822,15 @@
     if (account.service === "adobe") return T("Uses Adobe generative credits · experimental.");
     if (account.service === "gemini") return T("Uses your Google AI image limits · experimental.");
     if (Gen.isLocal(account.service)) return fill(T("{model} runs on this device: nothing to pay."), { model: modelName(account) });
-    if (!Gen.ready(account)) return fill(T("{service} needs its key: Generative Fill's settings open before it starts."), { service: serviceName(account.service) });
+    const once = oneGeneration(account);
+    if (!Gen.ready(account)) {
+      if (once) return generativeMessage({ kind: "nokey" }, account);
+      return fill(T("{service} needs its key: Generative Fill's settings open before it starts."), { service: serviceName(account.service) });
+    }
     const price = Gen.priceOf(account, account.service, Gen.modelOf(account));
-    return price && !price.free && price.usd > 0 ? fill(T("About {price} for each text over the art, billed by {service}."), { price: money(price.usd), service: serviceName(account.service) }) : "";
+    if (!price || price.free || !(price.usd > 0)) return "";
+    if (once) return fill(T("{price} per picture."), { price: money(price.usd) });
+    return fill(T("About {price} for each text over the art, billed by {service}."), { price: money(price.usd), service: serviceName(account.service) });
   };
   // Files picked for the batch, not yet opened; none if cancelled
   const pickBatchFiles = async () => {
@@ -8942,6 +8951,8 @@
     engineLabel.title = T("Detection engine");
     const generation = document.createElement("div");
     generation.className = "tbatch__generation";
+    const price = document.createElement("p");
+    price.className = "modal__hint";
     const once = document.createElement("div");
     once.className = "tbatch__once";
     let inputs = null;
@@ -8954,7 +8965,11 @@
       all.indeterminate = count > 0 && count < pages.length;
       buttons.forEach((button) => { button.disabled = !count; });
       generation.hidden = inputs.which.value === "plain";
-      once.hidden = !inputs.model?.value.startsWith("gemini|");
+      if (inputs.model) {
+        const selected = accountFor(inputs.model.value, inputs.once.checked);
+        once.hidden = !Gen.supportsOneGeneration(selected);
+        price.textContent = removalPrice(selected);
+      }
     };
     all.addEventListener("change", () => {
       pages.forEach(({ box }) => { box.checked = all.checked; });
@@ -8964,8 +8979,8 @@
     const choices = Gen ? modelChoices(account) : [];
     const current = Gen ? `${account.service}|${Gen.modelOf(account)}` : "";
     const fields = [{ id: "which", label: T("Text to remove"), value: Gen ? (["all", "art", "plain"].includes(saved.which) ? saved.which : "all") : "plain", options: Gen ? [["all", T("All the text")], ["art", T("Only Over the Art (Generative Fill)")], ["plain", T("Only on Plain Backgrounds")]] : [["plain", T("Only on Plain Backgrounds")]] }];
-    if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices, hint: (value) => removalPrice(accountFor(value)) });
-    if (Gen?.SERVICES.gemini) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Gemini receives the whole page once. Only selected areas change.") });
+    if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices });
+    if (Gen) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Nano Banana receives the whole page once. Only selected areas change.") });
     const answer = (values, review) => {
       const docs = pages.filter(({ box, doc, ref }) => box.checked && (ref ? chapter && chapter.pages.includes(ref) : app.docs.includes(doc))).map(({ doc, ref }) => (ref ? { ref } : { doc }));
       if (!values || !docs.length) {
@@ -9003,7 +9018,7 @@
         form.append(detection);
         if (inputs.model) {
           const model = inputs.model.parentElement;
-          generation.append(model, model.nextElementSibling);
+          generation.append(model, price);
           form.append(generation);
         }
         if (inputs.once) {
@@ -9016,6 +9031,7 @@
         }
         inputs.which.addEventListener("change", sync);
         inputs.model?.addEventListener("change", sync);
+        inputs.once?.addEventListener("change", sync);
       },
     }).then((values) => answer(values, Boolean(values && values.also)));
     ui.modal.classList.add("modal--tbatch");
@@ -9048,15 +9064,14 @@
     await allowBatchSaves(choice.docs.filter((item) => item.ref).map((item) => item.ref));
     let account = null;
     if (Gen && choice.which !== "plain") {
-      account = accountFor(choice.model);
-      // One Generation may finish every page locally, even without a Google session.
-      if (!(account.service === "gemini" && choice.once) && !Gen.ready(account)) {
+      account = accountFor(choice.model, choice.once);
+      // One Generation may finish every page locally, even without credentials.
+      if (!oneGeneration(account) && !Gen.ready(account)) {
         await generativeSettings();
         // The keys as they're now, the model as chosen
-        account = accountFor(choice.model);
+        account = accountFor(choice.model, choice.once);
         if (!Gen.ready(account)) return;
       }
-      if (account.service === "gemini") account.oneGeneration = choice.once;
       if (!(await agreeToDownload(account))) return;
     }
     // A page of the chapter opened meanwhile is an open page like the others
@@ -23116,7 +23131,7 @@
       { label: "Fill with Background Colour", keys: "Cmd+Backspace", enabled: () => hasSelection() || Boolean(maskPainting()) || fillsTexts(), action: () => fillSelectionCheck(toRgb(app.bg)) },
       { label: "Content-Aware Fill…", keys: "Shift+Backspace", enabled: hasSelection, action: contentAwareFill },
       { label: "Generative Fill…", enabled: () => Boolean(Gen) && hasSelection(), action: openGenerative },
-      ...(Gen?.SERVICES.gemini ? [{ label: "One Generation", keys: "Alt+Shift+G", enabled: () => genAccount().service === "gemini", check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
+      ...(Gen ? [{ label: "One Generation", keys: "Alt+Shift+G", enabled: () => Gen.supportsOneGeneration(genAccount()), check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
       ...(TextMask ? [{ label: "Remove Text on Several Pages…", enabled: hasDoc, action: startTextBatch }] : []),
       { label: "Clear", keys: "Backspace", enabled: () => hasSelection() || hasLayer(), action: () => clearOrDelete() },
       // What the Pen's path becomes (pen.js): also in the Pen's options bar, and on a right click
