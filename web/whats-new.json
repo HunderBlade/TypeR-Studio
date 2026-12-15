@@ -1,4 +1,5 @@
 {"notes": [
+  {"id":"2173f9d098c9","at":"2026-12-15T17:24:11+01:00","kind":"fix","text":"Moji selects more of the white outlines around text and sound effects","lang":{"fr":"Moji sélectionne mieux les contours blancs des textes et des onomatopées"}},
   {"id":"076260833f7e","at":"2026-12-15T07:45:44+01:00","kind":"feat","text":"Use One Generation with all Nano Banana models (Alt+Shift+G)","lang":{"fr":"« Une seule génération par page » fonctionne avec tous les modèles Nano Banana (Alt+Maj+G)"}},
   {"id":"1dafe37eadc7","at":"2026-12-14T13:40:27+01:00","kind":"fix","text":"Keep Remove Text actions visible when selecting many pages","lang":{"fr":"Les boutons d’Effacer le texte sur plusieurs pages restent visibles même avec une longue liste de pages"}},
   {"id":"b9fd8163ed6b","at":"2026-12-14T12:31:40+01:00","kind":"fix","text":"Remove Text preserves pale angled screentones","lang":{"fr":"Effacer le texte préserve aussi les trames pâles inclinées"}},
@@ -147,6 +148,5 @@
   {"id":"9f222dfe68bd","at":"2026-11-25T08:44:03+01:00","kind":"feat","text":"Close the other script tabs or all of them with a right-click on a tab","lang":{"fr":"Clic droit sur un onglet du script : Fermer les autres onglets ou Fermer tous les onglets"}},
   {"id":"c2c9d035c47c","at":"2026-11-25T08:36:39+01:00","kind":"feat","text":"Learn Flow mode and Text Across Pages in 2 minutes, with their guide and an 8-step practice","lang":{"fr":"Apprenez le mode Flow et le Texte sur deux pages en 2 minutes, avec leur guide et un entraînement en 8 étapes"}},
   {"id":"7f11071b8b49","at":"2026-11-25T08:31:35+01:00","kind":"fix","text":"Resizing the box of a text across two pages no longer stops halfway when the text leaves one of them","lang":{"fr":"Redimensionner le cadre d’un texte sur deux pages ne s’interrompt plus quand le texte quitte l’une d’elles"}},
-  {"id":"8bef36c3a33a","at":"2026-11-25T08:23:40+01:00","kind":"feat","text":"Auto Perspective moves to A: P is now the Pen's, as in Photoshop","lang":{"fr":"La Perspective automatique passe sur A : P est désormais la touche de la Plume, comme dans Photoshop"}},
-  {"id":"dba6954e8290","at":"2026-11-25T08:19:46+01:00","kind":"feat","text":"Learn the Line Breaks panel in 2 minutes, with its guide and a 9-step practice","lang":{"fr":"Apprenez le panneau Retours à la ligne en 2 minutes, avec son guide et un entraînement en 9 étapes"}}
+  {"id":"8bef36c3a33a","at":"2026-11-25T08:23:40+01:00","kind":"feat","text":"Auto Perspective moves to A: P is now the Pen's, as in Photoshop","lang":{"fr":"La Perspective automatique passe sur A : P est désormais la touche de la Plume, comme dans Photoshop"}}
 ]}
