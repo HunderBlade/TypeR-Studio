@@ -524,6 +524,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "What": "Что",
     "Rasterize Type Layer": "Растрировать текстовый слой",
     "By": "На",
+    "Grayscale": "Градации серого",
+    "RGB Color": "Цвета RGB",
     "Mode": "Режим",
     "Preserve Transparency": "Сохранять прозрачность",
     "Purge": "Удалить из памяти",
