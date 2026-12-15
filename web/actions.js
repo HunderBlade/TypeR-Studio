@@ -570,10 +570,11 @@
       };
     },
     convertMode(item) {
-      // Every page here is RGB, 8 bits: converting to that is done already
       const to = get(item.descriptor, "T   ");
       const depth = get(item.descriptor, "Dpth");
-      if (to && same(to.classId, "RGBM")) return () => needDoc();
+      if (to && (get(item.descriptor, "Fltt")?.value === true || get(item.descriptor, "Mrge")?.value === true)) return null;
+      const mode = to && (same(to.classId, "Grys") ? PS.GRAYSCALE : same(to.classId, "RGBM") ? PS.RGB : null);
+      if (mode) return () => { needDoc(); ops.convertColorMode(mode); };
       if (depth && Number(depth.value) === 8) return () => needDoc();
       return null;
     },
@@ -1552,6 +1553,7 @@
     // A text made a smart object for a filter (Photoshop's question before Motion Blur)
     convertToSmartObject: () => ({ steps: [ATN.make.convertToSmartObject()], key: "smartObject" }),
     clearLayerStyle: () => [ATN.make.clearLayerStyle()],
+    convertColorMode: ([mode]) => [ATN.make.convertMode({ mode: mode === PS.GRAYSCALE ? "grayscale" : "rgb", flatten: false, merge: false })],
     resizeImage: ([width, height, resolution], was) => {
       const o = { width };
       if (resolution !== was.resolution) o.resolution = resolution;
@@ -1767,7 +1769,7 @@
   // The commands whose operation, or dialog, records the step
   const OP_COMMANDS = new Set([
     "Select:All", "Select:Deselect", "Select:Reselect", "Select:Inverse", "Select:Expand…", "Select:Contract…",
-    "Image:Brightness/Contrast…", "Image:Levels…", "Image:Canvas Size…", "Image:Image Size…",
+    "Image:Brightness/Contrast…", "Image:Levels…", "Image:Canvas Size…", "Image:Image Size…", "Image:Grayscale", "Image:RGB Color",
     "Layer:New Layer", "Layer:New Group", "Layer:Duplicate Layer", "Layer:Delete Layer", "Layer:Group Layers", "Layer:Merge Down", "Layer:Merge Visible", "Layer:Flatten Image", "Layer:Clear Layer Style",
     "Layer:Apply Last Gradient", "Layer:Blending Options…", "Layer:Stroke…", "Layer:Inner Shadow…", "Layer:Inner Glow…", "Layer:Colour Overlay…", "Layer:Gradient Overlay…", "Layer:Outer Glow…", "Layer:Drop Shadow…",
     "Edit:Fill with Foreground Colour", "Edit:Fill with Background Colour", "Edit:Content-Aware Fill…", "Edit:Clear", "Edit:Free Transform",

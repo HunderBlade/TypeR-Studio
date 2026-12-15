@@ -556,6 +556,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "What": "Quoi",
     "Rasterize Type Layer": "Pixelliser le calque de texte",
     "By": "De",
+    "Grayscale": "Niveaux de gris",
+    "RGB Color": "Couleurs RVB",
     "Mode": "Mode",
     "Preserve Transparency": "Préserver la transparence",
     "Purge": "Purger",
