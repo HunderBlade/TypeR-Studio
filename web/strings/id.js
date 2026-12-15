@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Favorit",
     "Draw with finger": "Gambar dengan jari",
     "Stylus only": "Hanya stylus",
+    "Auto-save PSDs…": "Simpan PSD otomatis…",
     "Recover original": "Pulihkan berkas asli",
+    "Relink…": "Tautkan ulang…",
+    "Saving…": "Menyimpan…",
+    "Modified": "Diubah",
+    "Saved": "Tersimpan",
     "Focus mode": "Mode fokus",
   },
 });

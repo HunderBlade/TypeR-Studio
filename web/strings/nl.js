@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Favorieten",
     "Draw with finger": "Met vinger tekenen",
     "Stylus only": "Alleen pen",
+    "Auto-save PSDs…": "PSD’s automatisch opslaan…",
     "Recover original": "Origineel herstellen",
+    "Relink…": "Opnieuw koppelen…",
+    "Saving…": "Bezig met opslaan…",
+    "Modified": "Gewijzigd",
+    "Saved": "Opgeslagen",
     "Focus mode": "Focusmodus",
   },
 });

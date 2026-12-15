@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Избранное",
     "Draw with finger": "Рисовать пальцем",
     "Stylus only": "Только стилус",
+    "Auto-save PSDs…": "Автосохранение PSD…",
     "Recover original": "Восстановить оригинал",
+    "Relink…": "Связать заново…",
+    "Saving…": "Сохранение…",
+    "Modified": "Изменено",
+    "Saved": "Сохранено",
     "Focus mode": "Режим фокусировки",
   },
 });

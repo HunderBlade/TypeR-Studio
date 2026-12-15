@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Favoriler",
     "Draw with finger": "Parmakla çiz",
     "Stylus only": "Yalnızca kalem",
+    "Auto-save PSDs…": "PSD’leri otomatik kaydet…",
     "Recover original": "Orijinali kurtar",
+    "Relink…": "Yeniden bağla…",
+    "Saving…": "Kaydediliyor…",
+    "Modified": "Değiştirildi",
+    "Saved": "Kaydedildi",
     "Focus mode": "Odak modu",
   },
 });

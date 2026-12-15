@@ -9186,7 +9186,16 @@
   // removed and its art drawn, it's saved as a PSD where it is (a picture gets a PSD beside it,
   // which the pager then opens) and closed: one page of the chapter in a tab at a time. A page
   // that can't be saved there stays open, to be saved by hand.
-  const chapterFile = async (ref) => (ref.handle ? ref.handle.getFile() : app.files.get(pageKey(ref)) || ref.file);
+  const chapterFile = async (ref) => {
+    try {
+      const file = ref.handle ? await ref.handle.getFile() : app.files.get(pageKey(ref)) || ref.file;
+      ref.missing = false;
+      return file;
+    } catch (error) {
+      ref.missing = true;
+      throw error;
+    }
+  };
   // A file of the name of a page of the chapter that isn't that page (another chapter's 02.psd):
   // it opens as a document apart, not as the page (setPages)
   const notThePage = async (file, handle) => {
@@ -9257,7 +9266,7 @@
     let handle = null;
     let built = null;
     const going = (async () => {
-      const target = await batchSaveTarget(ref);
+      const target = page.output ? { folder: page.output, dir: [] } : await batchSaveTarget(ref);
       if (!target) return false;
       const place = target.folder || target.handle;
       const ask = Boolean(asked) && !asked.has(place);
@@ -9272,7 +9281,7 @@
         for (const part of target.dir) folder = await folder.getDirectoryHandle(part);
         const name = psdName(doc);
         // A PSD of that name already there is someone's work: never replaced
-        if (await folder.getFileHandle(name).catch(() => null)) return false;
+        if (await folder.getFileHandle(name).catch((error) => { if (error.name !== "NotFoundError") throw error; return null; })) return false;
         handle = await folder.getFileHandle(name, { create: true });
       }
       built = await buildPsd(doc, handle.name);
@@ -16238,17 +16247,31 @@
 
   // The folders opened or dropped here: Batch Save finds in them where the open pages are
   const openedFolders = [];
-  const filesOfFolder = async (folder) => {
-    if (!openedFolders.includes(folder)) openedFolders.unshift(folder);
-    openedFolders.length = Math.min(openedFolders.length, 20);
+  // Native getFile copies all the bytes. A chapter only needs names for
+  // ordering and script markers. Read matching open files to compare stamps.
+  const chapterEntries = async (handles) => {
+    const lazy = window.TypeRMobile && handles.filter((handle) => PAGE_FILES.test(handle.name)).length > 1;
     const entries = [];
-    for await (const handle of folder.values()) {
-      if (handle.kind === "file" && OPENABLE.test(handle.name)) entries.push({ file: await handle.getFile(), handle });
+    for (const handle of handles) {
+      const defer = lazy && PAGE_FILES.test(handle.name) && !app.docs.some((doc) => ops.sharedPath(doc.path) === "web-file://" + handle.name);
+      entries.push({ file: defer ? new File([], handle.name) : await handle.getFile(), handle });
     }
     return entries;
   };
+  const filesOfFolder = async (folder, forChapter = false) => {
+    if (!openedFolders.includes(folder)) openedFolders.unshift(folder);
+    openedFolders.length = Math.min(openedFolders.length, 20);
+    const handles = [];
+    for await (const handle of folder.values()) {
+      if (handle.kind === "file" && OPENABLE.test(handle.name)) handles.push(handle);
+    }
+    if (forChapter) return chapterEntries(handles);
+    const entries = [];
+    for (const handle of handles) entries.push({ file: await handle.getFile(), handle });
+    return entries;
+  };
   const openFolderEntries = (entries) => {
-    if (entries.length) openChapter(entries);
+    if (entries.length) return openChapter(entries);
     else toast(T("There is no PSD, TIFF, PNG, JPEG or WebP in this folder."));
   };
   const openFolder = async () => {
@@ -16261,7 +16284,7 @@
       return;
     }
     try {
-      openFolderEntries(await filesOfFolder(await pickIn("showDirectoryPicker", { id: "typer-open-folder", mode: "readwrite" })));
+      await openFolderEntries(await filesOfFolder(await pickIn("showDirectoryPicker", { id: "typer-open-folder", mode: "readwrite" }), true));
     } catch (error) {
       if (error.name !== "AbortError") toast(fill(T("{name} can't be read: {error}"), { name: T("Open a Chapter…"), error: error.message || error }), true);
     }
@@ -16282,9 +16305,7 @@
     }
     try {
       const handles = await pickIn("showOpenFilePicker", { id: "typer-open-pages", multiple: true, types: PAGE_TYPES });
-      const entries = [];
-      for (const handle of handles) entries.push({ file: await handle.getFile(), handle });
-      await openChapter(entries);
+      await openChapter(await chapterEntries(handles));
     } catch (error) {
       if (error.name !== "AbortError") toast(fill(T("{name} can't be read: {error}"), { name: T("Open a Chapter…"), error: error.message || error }), true);
     }
@@ -17058,8 +17079,9 @@
     if (bridge && !chapter && had) bridge.unlinkPages();
     if (window.TypeRTouch) window.TypeRTouch.chapterChanged();
     keepChapter();
+    if (!chapter) return pages[0];
     // Back from last time (restoreChapter): nothing was imported
-    if (!chapter || back) return;
+    if (back) return;
     // Without a keyboard, the pages are in the top bar
     const next = !Shell.touch && windowItem("Next Page").keys;
     const previous = !Shell.touch && windowItem("Previous Page").keys;
@@ -17072,13 +17094,14 @@
     const at = pageOf(app.doc);
     const left = at < 0 ? null : app.doc;
     const page = chapter.pages[target];
+    if (page.missing && window.TypeRMobile) return window.TypeRApp.relinkPage(page);
     paging = true;
     try {
       const open = app.docs.find((doc) => doc.path === pageKey(page));
       if (open) switchDoc(open);
       else {
         // Saved over its file, a page reopens as it is on disk now
-        const file = page.handle ? await page.handle.getFile() : app.files.get(pageKey(page)) || page.file;
+        const file = await chapterFile(page);
         await openFiles([{ file, handle: page.handle }], quiet === true);
       }
       if (pageOf(app.doc) !== target) return;
@@ -17124,7 +17147,7 @@
     clearTimeout(keepingChapter);
     keepingChapter = setTimeout(() => {
       const pages = chapter ? chapter.pages.filter((page) => page.handle && page.handle.kind === "file") : [];
-      folderStore("readwrite", (store) => (pages.length > 1 ? store.put({ pages: pages.map((page) => ({ name: page.file.name, handle: page.handle })) }, "chapter") : store.delete("chapter")))
+      folderStore("readwrite", (store) => (pages.length > 1 ? store.put({ at: chapter.at, output: chapter.output, pages: pages.map((page) => ({ name: page.file.name, handle: page.handle })) }, "chapter") : store.delete("chapter")))
         .catch((error) => console.warn("TypeR web: the chapter can't be kept", error));
     }, 300);
   }
@@ -17136,6 +17159,24 @@
     const kept = await keptChapter;
     if (!kept || !Array.isArray(kept.pages)) return;
     const entries = [];
+    // Keep unavailable files in their original slots. Reading a native handle
+    // materialises the entire PSD, so defer it until a page is actually used.
+    if (window.TypeRMobile && !chapter && kept.pages.length > 1) {
+      const pages = kept.pages.map(({ name, handle }) => ({ file: new File([], name), handle }));
+      for (const page of pages) {
+        const open = app.docs.find((doc) => doc.path === pageKey(page));
+        if (open && !(await open.handle?.isSameEntry?.(page.handle).catch(() => false))) ops.setAside(open);
+        if (chapter) return;
+      }
+      chapter = { pages, at: Math.max(0, Math.min(kept.at || 0, pages.length - 1)), output: kept.output };
+      if (pageOf(app.doc) >= 0) chapter.at = pageOf(app.doc);
+      pageInFront = app.doc;
+      renderStatus();
+      renderMenusState();
+      window.TypeRTouch?.chapterChanged();
+      if (!app.doc) await goToPage(chapter.at);
+      return;
+    }
     for (const { handle } of kept.pages) {
       if (chapter) return;
       try {
@@ -17177,7 +17218,12 @@
       await openFiles(entries);
       return;
     }
-    setPages(entries.filter(isPage));
+    const single = setPages(entries.filter(isPage));
+    // A picture and its PSD can collapse into a single page.
+    if (single) {
+      if (single.handle) single.file = await single.handle.getFile();
+      return openFiles([single, ...entries.filter((item) => !isPage(item))]);
+    }
     // The script says where the work was left, and TypeR opens that page once it has the
     // pages: the first page, opened meanwhile, doesn't take the script back to its start
     scriptLeads = true;
@@ -17761,7 +17807,9 @@
         console.warn("TypeR web: sharing refused", error);
       }
     }
-    entries.forEach(({ blob, name }) => download(blob, name));
+    if (window.TypeRMobile) {
+      for (const { blob, name } of entries) await window.TypeRMobile.saveBlob(blob, name);
+    } else entries.forEach(({ blob, name }) => download(blob, name));
   };
 
   // A PSB stays a PSB, and a page too large for a PSD can only be one
@@ -18025,6 +18073,7 @@
     const left = pageInFront;
     pageInFront = doc || null;
     if (!left || !doc || left === doc || pageOf(left) < 0 || pageOf(doc) < 0) return;
+    if (Shell.touch && app.docs.includes(left)) window.TypeRTouch?.leaving(left, chapter.pages[pageOf(left)]);
     if (!app.docs.includes(left) || !PS.isDirty(left) || savingDocs.has(left)) return;
     if (!Shell.touch) {
       if (left.idml || left.home) return;
@@ -18042,11 +18091,24 @@
       });
       return;
     }
-    if (!left.handle || !/\.ps[db]$/i.test(left.name)) return;
+    const page = chapter.pages[pageOf(left)];
+    if (!/\.ps[db]$/i.test(left.name)) {
+      if (!chapter.output || !/\.(png|jpe?g|webp|tiff?)$/i.test(left.name)) return;
+      saveBatchPage({ doc: left, ref: page, output: chapter.output }).then((saved) => {
+        if (!saved || !chapter?.pages.includes(page)) return;
+        page.saved = true;
+        linkPages();
+        if (app.doc !== left && app.docs.includes(left) && !PS.isDirty(left)) ops.closeDoc(left);
+      }).catch((error) => toast(fill(T("Could not save: {error}"), { error: whyNot(error) }), true));
+      return;
+    }
+    if (!left.handle) return;
     save(left).then((saved) => {
+      if (!chapter?.pages.includes(page)) return;
       const at = pageOf(left);
       if (!saved || app.doc === left || at < 0 || !app.docs.includes(left) || PS.isDirty(left)) return;
       chapter.pages[at].handle = left.handle;
+      chapter.pages[at].saved = true;
       ops.closeDoc(left);
     });
   };
@@ -18409,6 +18471,93 @@
   };
 
   // The whole chapter, one image per open page
+  // On touch, scope is explicit. Never open a tab or move the script to encode a closed page.
+  const exportTouchPages = async (type, scope) => {
+    if (!ui.editor.hidden) endEdit();
+    const items = scope === "chapter" ? openForBatch().filter((item) => item.page)
+      : app.docs.map((doc) => ({ doc, name: doc.name }));
+    if (!items.length) return;
+    const ext = IMAGE_EXTENSIONS[type];
+    const used = new Set();
+    for (const item of items) {
+      const base = item.name.replace(/\.[^.]+$/, "");
+      item.output = base + ext;
+      for (let n = 2; used.has(item.output.toLowerCase()); n++) item.output = base + " (" + n + ")" + ext;
+      used.add(item.output.toLowerCase());
+    }
+    const quality = await askQuality(type, T("Export"));
+    if (quality == null) return;
+    let folder;
+    try {
+      if (window.showDirectoryPicker) folder = await pickIn("showDirectoryPicker", { id: "typer-export-pages", mode: "readwrite" });
+      const existing = new Set();
+      if (folder) for await (const name of folder.keys()) existing.add(name.toLowerCase());
+      const collisions = items.filter((item) => existing.has(item.output.toLowerCase()));
+      const details = document.createElement("div");
+      details.className = "texport-plan";
+      details.textContent = [folder?.name, fill(T("All {count} pages"), { count: items.length }),
+        ...(collisions.length ? [T("Replace"), ...collisions.map((item) => item.output)] : [])].filter(Boolean).join("\n");
+      if (!(await dialog({ title: T("Export"), body: details, ok: T(collisions.length ? "Replace" : "Export") }))) return;
+      const progress = document.createElement("dialog");
+      progress.className = "modal texport-progress";
+      const label = document.createElement("p");
+      label.role = "status";
+      const stop = document.createElement("button");
+      stop.className = "btn";
+      stop.textContent = T("Cancel");
+      let cancelled = false;
+      stop.onclick = () => { cancelled = true; stop.disabled = true; };
+      progress.oncancel = (event) => { event.preventDefault(); stop.click(); };
+      progress.append(label, stop);
+      let pending = items, saved = 0;
+      while (pending.length) {
+        const failed = [];
+        const entries = [];
+        document.body.append(progress);
+        progress.showModal();
+        try {
+          for (const [index, item] of pending.entries()) {
+            if (cancelled) break;
+            label.textContent = fill(T("Saving {current}/{total}: {name}…"), { current: index + 1, total: pending.length, name: item.output });
+            await nextPaint();
+            let detached;
+            try {
+              const live = app.docs.includes(item.doc) ? item.doc : item.page && app.docs.find((doc) => doc.path === pageKey(item.page));
+              if (!live && !item.page) throw new Error(item.name);
+              if (!live) detached = await ops.readDetached(await chapterFile(item.page), item.name);
+              const blob = await imageBlob(live || detached, type, quality);
+              if (cancelled) break;
+              if (folder) {
+                const handle = await folder.getFileHandle(item.output, { create: true });
+                await writeTo(handle, blob);
+                saved++;
+              } else entries.push({ blob, name: item.output });
+            } catch (error) {
+              if (error.name === "AbortError") { cancelled = true; break; }
+              failed.push({ item, error });
+            } finally {
+              if (detached) ops.dropDetached(detached);
+            }
+          }
+        } finally {
+          progress.close();
+          progress.remove();
+        }
+        if (!cancelled && entries.length) {
+          await shareOrDownload(entries);
+          saved += entries.length;
+        }
+        if (cancelled || !failed.length) break;
+        details.textContent = failed.map(({ item, error }) => item.output + " · " + whyNot(error)).join("\n");
+        if (!(await dialog({ title: fill(T("Saved {count} of {total} pages."), { count: saved, total: items.length }), body: details, ok: T("Try again") }))) break;
+        pending = failed.map(({ item }) => item);
+      }
+      toast(fill(T(folder || saved !== items.length ? "Saved {count} of {total} pages." : "{count} pages exported."), { count: saved, total: items.length }));
+    } catch (error) {
+      if (error.name !== "AbortError") toast(fill(T("Could not save: {error}"), { error: whyNot(error) }), true);
+    }
+  };
+
   const exportAllPages = async (type) => {
     if (!ui.editor.hidden) endEdit();
     if (type === "image/webp" && !canWriteWebp) {
@@ -25750,6 +25899,10 @@
       } else viewChanged();
       scriptToPage();
       savePageLeft(detail);
+      if (Shell.touch && pageOf(detail) >= 0) {
+        chapter.at = pageOf(detail);
+        keepChapter();
+      }
       showSelection(detail ? detail.state.selection : null);
       schedule(true);
       refreshedFor = detail ? detail.state : NO_STATE;
@@ -26525,13 +26678,39 @@
     setPages,
     linkPages,
     pagesComing: () => pagesComing,
+    nativePage: (path) => window.TypeRMobile && chapter?.pages.find((page) => pageKey(page) === path),
+    chapterFile,
+    relinkPage: async (page) => {
+      try {
+        const [handle] = await pickIn("showOpenFilePicker", { id: "typer-open-pages", multiple: false });
+        if (handle.name !== page.file.name) return toast(T("Open a file") + " · " + page.file.name, true);
+        page.file = await handle.getFile();
+        page.handle = handle;
+        page.missing = false;
+        keepChapter();
+        if (chapter) await goToPage(chapter.pages.indexOf(page));
+      } catch (error) {
+        if (error.name !== "AbortError") toast(whyNot(error), true);
+      }
+    },
     openChapter,
     openPages,
     goToPage,
     stepPage,
     // The chapter's pages for the touch interface: where the page in front is (-1: elsewhere),
     // and each page's name and open document, if it is open
-    chapter: () => (chapter ? { at: pageOf(app.doc), last: chapter.at, pages: chapter.pages.map((page) => ({ name: page.file.name, doc: app.docs.find((doc) => doc.path === pageKey(page)) || null })) } : null),
+    chooseChapterOutput: async () => {
+      const book = chapter;
+      if (!book) return;
+      try {
+        book.output = book.output ? null : await pickIn("showDirectoryPicker", { id: "typer-psd", mode: "readwrite" });
+        keepChapter();
+      } catch (error) {
+        if (error.name !== "AbortError") toast(whyNot(error), true);
+      }
+    },
+    saving: (doc) => savingDocs.has(doc),
+    chapter: () => (chapter ? { output: chapter.output?.name, at: pageOf(app.doc), last: chapter.at, pages: chapter.pages.map((page) => ({ name: page.file.name, ref: page, doc: app.docs.find((doc) => doc.path === pageKey(page)) || null })) } : null),
     importKits,
     importScript,
     manageFonts,
@@ -26540,6 +26719,7 @@
     saveAs,
     exportImage,
     exportAllPages,
+    exportTouchPages,
     touchDetection: TextMask && {
       title: detectionTitle, detect: detectOrCancel, options: detectionOptions,
       running: () => textFind.running, selected: textSelection, remove: removeText,

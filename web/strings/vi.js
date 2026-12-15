@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Yêu thích",
     "Draw with finger": "Vẽ bằng ngón tay",
     "Stylus only": "Chỉ dùng bút",
+    "Auto-save PSDs…": "Tự động lưu PSD…",
     "Recover original": "Khôi phục bản gốc",
+    "Relink…": "Liên kết lại…",
+    "Saving…": "Đang lưu…",
+    "Modified": "Đã sửa",
+    "Saved": "Đã lưu",
     "Focus mode": "Chế độ tập trung",
   },
 });

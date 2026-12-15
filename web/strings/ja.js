@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "お気に入り",
     "Draw with finger": "指で描画",
     "Stylus only": "ペンのみ",
+    "Auto-save PSDs…": "PSD の自動保存…",
     "Recover original": "元のファイルを復元",
+    "Relink…": "再リンク…",
+    "Saving…": "保存中…",
+    "Modified": "変更あり",
+    "Saved": "保存済み",
     "Focus mode": "集中モード",
   },
 });

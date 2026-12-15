@@ -20047,7 +20047,8 @@
           fromDoc(app.doc);
         } else {
           if (!/\.ps[db]$/i.test(raw)) return JSON.stringify({ error: "badPath" });
-          const file = app.files.get(raw);
+          const page = window.TypeRApp?.nativePage?.(raw);
+          const file = page?.handle ? await window.TypeRApp.chapterFile(page).catch(() => null) : app.files.get(raw);
           if (!file) return JSON.stringify({ error: "notFound" });
           const open = app.docs.find((doc) => doc.path === raw && doc.stamp === fileStamp(file));
           if (open) fromDoc(open);
@@ -20402,6 +20403,8 @@
       const name = raw.split(/[\\/]/).pop();
       const file = app.files.get(raw);
       const fail = (error) => JSON.stringify({ ok: false, path: raw, error: String((error && error.message) || error) });
+      const page = window.TypeRApp?.nativePage?.(raw);
+      if (page?.handle) return window.TypeRApp.chapterFile(page).then((source) => ops.openBlob(source, name, raw, page.handle)).then(done, fail);
       if (file) return ops.openBlob(file, name, raw).then(done, fail);
       if (raw.indexOf("/typer/app/assets/") === 0) {
         return ops.loadImage((window.TypeRPhotoshop.panelBase || "panel/") + "assets/" + raw.split("/").pop(), name, raw).then(done, fail);
@@ -20421,7 +20424,8 @@
     },
     // A document already open is read as it is now, unsaved work included, as in Photoshop
     async scanPsdFonts(path) {
-      const file = app.files.get(path);
+      const page = window.TypeRApp?.nativePage?.(path);
+      const file = page?.handle ? await window.TypeRApp.chapterFile(page).catch(() => null) : app.files.get(path);
       if (!file) return JSON.stringify({ error: "notFound", file: path });
       const open = app.docs.find((doc) => doc.path === path && doc.stamp === fileStamp(file));
       try {

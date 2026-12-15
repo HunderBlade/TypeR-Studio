@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Обране",
     "Draw with finger": "Малювати пальцем",
     "Stylus only": "Лише стилус",
+    "Auto-save PSDs…": "Автозбереження PSD…",
     "Recover original": "Відновити оригінал",
+    "Relink…": "Пов’язати знову…",
+    "Saving…": "Збереження…",
+    "Modified": "Змінено",
+    "Saved": "Збережено",
     "Focus mode": "Режим зосередження",
   },
 });

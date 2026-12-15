@@ -2086,7 +2086,12 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Favourites": "Ulubione",
     "Draw with finger": "Rysuj palcem",
     "Stylus only": "Tylko rysik",
+    "Auto-save PSDs…": "Automatyczny zapis PSD…",
     "Recover original": "Odzyskaj oryginał",
+    "Relink…": "Połącz ponownie…",
+    "Saving…": "Zapisywanie…",
+    "Modified": "Zmieniono",
+    "Saved": "Zapisano",
     "Focus mode": "Tryb skupienia",
   },
 });

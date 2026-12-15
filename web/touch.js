@@ -1181,6 +1181,7 @@
 
   /* ------------------------------------ pages --------------------------------- */
 
+  const previews = new WeakMap();
   const thumbs = new WeakMap();
   const thumbnail = (doc) => {
     const known = thumbs.get(doc);
@@ -1191,6 +1192,7 @@
     const context = canvas.getContext("2d");
     context.imageSmoothingQuality = "high";
     context.drawImage(full, 0, 0, canvas.width, canvas.height);
+    full.width = full.height = 0;
     thumbs.set(doc, { state: doc.state, canvas });
     return canvas;
   };
@@ -1208,7 +1210,19 @@
     // A chapter's pages first, opened or not yet; then what else is open
     const book = App.chapter();
     const entries = [];
-    if (book) book.pages.forEach((page, index) => entries.push({ name: page.name, doc: page.doc, number: index + 1, go: () => App.goToPage(index) }));
+    if (book) {
+      const jump = el("input", "tsearch", { type: "number", min: 1, max: book.pages.length, inputMode: "numeric", placeholder: T("Page") });
+      jump.setAttribute("aria-label", T("Page"));
+      const go = () => {
+        if (!jump.value || !jump.reportValidity()) return;
+        App.goToPage(Number(jump.value) - 1);
+        after();
+      };
+      jump.onkeydown = (event) => { if (event.key === "Enter") go(); };
+      const count = el("span", "tpage-count", { textContent: ((book.at < 0 ? book.last : book.at) + 1) + " / " + book.pages.length });
+      view.prepend(el("div", "tfind", null, count, jump, button("tbtn", "forward", T("Open"), go)));
+    }
+    if (book) book.pages.forEach((page, index) => entries.push({ ref: page.ref, name: page.name, doc: page.doc, number: index + 1, go: () => App.goToPage(index) }));
     app.docs.forEach((doc, index) => {
       if (!entries.some((entry) => entry.doc === doc)) entries.push({ name: doc.name, doc, number: book ? null : index + 1 });
     });
@@ -1216,9 +1230,12 @@
     entries.forEach((entry) => {
       const { doc } = entry;
       const picture = el("span", "tpage__picture");
-      const label = `${entry.number ? `${entry.number}. ` : ""}${doc ? doc.name : entry.name}${doc && PS.isDirty(doc) ? " •" : ""}`;
+      const status = entry.ref?.missing ? T("Relink…") : doc && App.saving(doc) ? T("Saving…") : doc && PS.isDirty(doc) ? T("Modified") : entry.ref?.saved ? T("Saved") : "";
+      const label = `${entry.number ? `${entry.number}. ` : ""}${doc ? doc.name : entry.name}`;
       const open = el("button", "tpage__open", { type: "button" }, picture, el("span", "tpage__name", { textContent: label }));
+      if (status) open.append(el("small", "tpage-status", { textContent: status }));
       open.addEventListener("click", () => {
+        if (entry.ref?.missing) return App.relinkPage(entry.ref);
         if (entry.go) entry.go();
         else App.switchDoc(doc);
         after();
@@ -1230,12 +1247,16 @@
       grid.appendChild(el("div", `tpage${doc && doc === app.doc ? " is-on" : ""}`, null, open, remove));
       // Not open yet: its number stands for it
       if (!doc) {
-        picture.appendChild(el("span", "tpage__number", { textContent: entry.number, ariaHidden: "true" }));
+        picture.appendChild(previews.get(entry.ref) || el("span", "tpage__number", { textContent: entry.number, ariaHidden: "true" }));
         return;
       }
       // One at a time: drawing a page takes a moment, and a chapter has many
       setTimeout(() => {
-        if (turn === pagesTurn && app.docs.includes(doc)) picture.appendChild(thumbnail(doc));
+        if (turn === pagesTurn && app.docs.includes(doc)) {
+          const image = thumbnail(doc);
+          if (entry.ref) previews.set(entry.ref, image);
+          picture.appendChild(image);
+        }
       }, 60 * drawn++ + 30);
     });
     grid.appendChild(button("tpage tpage--add", "plus", T("Open a file"), App.openDialog, true));
@@ -1250,27 +1271,42 @@
   };
   RENDER.export = () => {
     const view = NATIVE.export;
+    view.scrollTop = 0;
     view.textContent = "";
     const doc = app.doc;
     const after = (run) => () => {
       closeSheet();
       run();
     };
-    view.append(
-      row(T("Save"), after(() => App.save()), !doc, "share"),
-      row(T("Export as PNG…"), after(() => App.exportImage("image/png")), !doc),
-      row(T("Export as JPEG…"), after(() => App.exportImage("image/jpeg")), !doc),
-      row(T("Export as WebP…"), after(() => App.exportImage("image/webp")), !doc || !App.canWriteWebp),
-    );
-    if (app.docs.length > 1) {
-      view.append(
-        el("p", "tview__label", { textContent: fill(T("All {count} pages"), { count: app.docs.length }) }),
-        row("PNG", after(() => App.exportAllPages("image/png"))),
-        row("JPEG", after(() => App.exportAllPages("image/jpeg"))),
-        ...(App.canWriteWebp ? [row("WebP", after(() => App.exportAllPages("image/webp")))] : []),
-        row(T("Batch Save…"), after(() => App.batchSave())),
-      );
+    const book = App.chapter();
+    const formats = [["PNG", "image/png"], ["JPEG", "image/jpeg"], ...(App.canWriteWebp ? [["WebP", "image/webp"]] : [])];
+    view.append(row(T("Save"), after(() => App.save()), !doc, "share"),
+      row(T("Save As…"), after(() => App.saveAs(app.doc)), !doc));
+    if (book && window.showDirectoryPicker && (book.output || book.pages.some((page) => /\.(png|jpe?g|webp|tiff?)$/i.test(page.name)))) {
+      view.append(row(T("Auto-save PSDs…") + " · " + (book.output || T("Off")), async () => {
+        await App.chooseChapterOutput();
+        RENDER.export();
+      }, false, "folder"));
     }
+    const group = (title, scope) => {
+      const buttons = el("div", "tformats");
+      for (const [label, type] of formats) {
+        const item = button("btn", null, label, after(() => {
+          prefs.format = type;
+          remember();
+          if (scope) App.exportTouchPages(type, scope);
+          else App.exportImage(type);
+        }), true);
+        item.classList.toggle("btn--main", type === (prefs.format || "image/png"));
+        item.setAttribute("aria-label", title + " · " + label);
+        buttons.append(item);
+      }
+      view.append(el("p", "tview__label", { textContent: title }), buttons);
+    };
+    if (doc) group(doc.name);
+    if (book) group(T("Pages of the Chapter") + " · " + book.pages.length, "chapter");
+    if (app.docs.length > 1) group(T("Open Documents") + " · " + app.docs.length, "open");
+    if (book || app.docs.length > 1) view.append(row(T("Batch Save…"), after(() => App.batchSave())));
   };
 
   /* ------------------------------------ more ---------------------------------- */
@@ -1615,6 +1651,7 @@
       renderBar();
       renderCtx();
     }
+    if (type === "saved" && current === "pages") RENDER.pages();
     if (type === "document") {
       if (current === "extras") closeSheet();
       held = null;
@@ -1684,6 +1721,11 @@
   };
 
   const drawWithFinger = () => prefs.finger === "Draw with finger" ? true : prefs.finger === "Stylus only" ? false : null;
-  window.TypeRTouch = { drawWithFinger, detectionChanged, panelChanged, openSheet, closeSheet, chapterChanged, pastesOnTap, barsState, barsDo };
+  const leaving = (doc, page) => {
+    if (!doc || !page) return;
+    if (PS.isDirty(doc)) page.saved = false;
+    try { previews.set(page, thumbnail(doc)); } catch {}
+  };
+  window.TypeRTouch = { leaving, drawWithFinger, detectionChanged, panelChanged, openSheet, closeSheet, chapterChanged, pastesOnTap, barsState, barsDo };
   barsChanged();
 })();
