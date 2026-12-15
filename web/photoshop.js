@@ -19292,8 +19292,15 @@
       // The same name isn't the same file: every chapter has its 01.psd, and a file can
       // change on disk while its document is kept in the browser
       const stamp = fileStamp(file);
-      const same = (doc) => !doc.stamp || doc.stamp === stamp;
-      const known = (!aside && app.docs.find((doc) => doc.path === named && same(doc))) || app.docs.find((doc) => doc.path !== named && ops.sharedPath(doc.path) === named && same(doc));
+      const linkedPage = handle && window.TypeRApp?.workFolderOpen?.() && window.TypeRApp.chapterPage(named)?.handle;
+      let known = null;
+      for (const doc of app.docs) {
+        if (ops.sharedPath(doc.path) !== named || (aside && doc.path === named) || (doc.stamp && doc.stamp !== stamp)) continue;
+        if (linkedPage && !doc.handle?.isSameEntry) continue;
+        if (doc.handle && handle?.isSameEntry && !await handle.isSameEntry(doc.handle).catch(() => false)) continue;
+        known = doc;
+        if (doc.path === named) break;
+      }
       if (known) {
         if (handle && !known.handle) known.handle = handle;
         setDoc(known);
@@ -20503,8 +20510,13 @@
       }
       return "none";
     },
-    openFile(path) {
+    openFile(path, fromPanel = false) {
       const raw = String(path);
+      const api = window.TypeRApp;
+      const page = api?.chapterPage?.(raw);
+      if (fromPanel && api?.workFolderOpen() && raw.startsWith("web-file://") && !page?.handle) {
+        return JSON.stringify({ ok: false, superseded: true });
+      }
       const known = app.docs.find((doc) => doc.path === raw);
       const done = (doc) => JSON.stringify({ ok: true, path: raw, documentKey: "web:" + doc.id });
       if (known) {
@@ -20514,7 +20526,6 @@
       const name = raw.split(/[\\/]/).pop();
       const file = app.files.get(raw);
       const fail = (error) => JSON.stringify({ ok: false, path: raw, error: String((error && error.message) || error) });
-      const page = window.TypeRApp?.nativePage?.(raw);
       if (page?.handle) return window.TypeRApp.chapterFile(page).then((source) => ops.openBlob(source, name, raw, page.handle)).then(done, fail);
       if (file) return ops.openBlob(file, name, raw).then(done, fail);
       if (raw.indexOf("/typer/app/assets/") === 0) {
@@ -20522,10 +20533,10 @@
       }
       // At startup, the page may be among the documents still coming back from last time
       const restoring = window.TypeRSession && window.TypeRSession.restoring();
-      if (restoring) return restoring.catch(() => null).then(() => host.openFile(raw));
+      if (restoring) return restoring.catch(() => null).then(() => host.openFile(raw, fromPanel));
       // So may be the chapter's pages, read again from their files (restoreChapter in app.js)
       const pages = window.TypeRApp && window.TypeRApp.pagesComing && window.TypeRApp.pagesComing();
-      if (pages) return pages.then(() => host.openFile(raw));
+      if (pages) return pages.then(() => host.openFile(raw, fromPanel));
       // The tutorial's practice pages aren't kept after a reload: they are drawn again
       const practice = window.TypeRGuide && window.TypeRGuide.practiceFile && window.TypeRGuide.practiceFile(raw);
       if (practice) return practice.then((drawn) => ops.openBlob(drawn, name)).then(done, fail);
@@ -20535,7 +20546,7 @@
     },
     // A document already open is read as it is now, unsaved work included, as in Photoshop
     async scanPsdFonts(path) {
-      const page = window.TypeRApp?.nativePage?.(path);
+      const page = window.TypeRApp?.chapterPage?.(path);
       const file = page?.handle ? await window.TypeRApp.chapterFile(page).catch(() => null) : app.files.get(path);
       if (!file) return JSON.stringify({ error: "notFound", file: path });
       const open = app.docs.find((doc) => doc.path === path && doc.stamp === fileStamp(file));
@@ -20734,7 +20745,7 @@
   const SMART_PASTE_CALL = /^\s*(smartPasteCapture|smartPasteMeasure|smartPasteCommit|restoreHistoryState)\s*\(/;
 
   // ExtendScript's evalScript: the panel sends a line of JavaScript
-  const evalScript = (script, callback) => {
+  const evalScript = (script, callback, fromPanel) => {
     const source = String(script);
     const quiet = QUIET_CALL.test(source) || SMART_PASTE_CALL.test(source);
     if (!quiet) {
@@ -20743,8 +20754,13 @@
     }
     let result;
     try {
+      let scope = host;
+      if (fromPanel && /^\s*openFile\s*\(/.test(source)) {
+        scope = Object.create(host);
+        scope.openFile = (path) => host.openFile(path, true);
+      }
       // eslint-disable-next-line no-new-func
-      result = new Function("host", "with (host) { return (" + source + "\n); }")(host);
+      result = new Function("host", "with (host) { return (" + source + "\n); }")(scope);
     } catch (error) {
       if (!(error instanceof ReferenceError)) console.warn("TypeR demo:", error, source.slice(0, 120));
       result = "";
