@@ -81,6 +81,14 @@
     ["distance", "size"].forEach((key) => { if (key in out) out[key] = finite(given[key], 0, 5000, out[key]); });
     ["spread", "choke"].forEach((key) => { if (key in out) out[key] = finite(given[key], 0, 100, out[key]); });
     if (name === "dropShadow" && given.knockout === false) out.knockout = false;
+    if (name === "patternOverlay") {
+      const tile = given.pattern;
+      if (!tile || typeof tile.id !== "string" || !PS.patternOf(tile)) return null;
+      out.pattern = PS.embedPattern(tile);
+      out.align = given.align !== false;
+      out.scale = finite(given.scale, 1, 1000, 100);
+      out.phase = { x: finite(given.phase?.x, -32768, 32767, 0), y: finite(given.phase?.y, -32768, 32767, 0) };
+    }
     if (name === "gradientOverlay") Object.assign(out, cleanGradient(given));
     return out;
   };
@@ -252,13 +260,13 @@
     return T("A style goes on text and pixel layers.");
   };
 
-  // A layer's style, as a style keeps it. Pattern Overlays are left out: their pattern belongs
-  // to the file the layer came from.
+  // Include the pixels of a file's pattern so the style also works in another document.
   const styleOfLayer = (layer, withEffects = true, withBlending = true) => {
     const style = {};
     if (withEffects) {
       const effects = {};
       FX_NAMES.forEach((name) => { if (layer.effects && layer.effects[name]) effects[name] = clone(layer.effects[name]); });
+      if (effects.patternOverlay) effects.patternOverlay.pattern = PS.embedPattern(effects.patternOverlay.pattern);
       if (Object.keys(effects).length) style.effects = effects;
       if (layer.stroke && layer.stroke.size > 0) style.stroke = clone(layer.stroke);
     }
@@ -281,7 +289,7 @@
     }
     if (!next.stroke) next.stroke = layer.kind === "raster" ? undefined : null;
     // The style replaces the whole of the file's, as in Photoshop: its Bevel & Emboss, Satin,
-    // Pattern Overlay… (which TypeR keeps in the file but doesn't draw) go too. Added with Shift,
+    // and other effects TypeR keeps in the file but doesn't draw go too. Added with Shift,
     // they stay.
     if (!add && layer.raw && layer.raw.effects) {
       next.raw = Object.assign({}, layer.raw);

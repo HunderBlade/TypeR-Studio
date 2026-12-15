@@ -1,5 +1,5 @@
 // node scripts/test-one-generation.js
-// Run the normal editor pipeline. Only the detector and desktop Gemini bridge are simulated.
+// Run the normal editor pipeline. Only the detector and image services are simulated.
 const assert = require("node:assert/strict");
 const { boot } = require("./whats-new-demos/harness");
 
@@ -7,15 +7,19 @@ async function main() {
   process.env.PORT = "0";
   const { browser, server, page } = await boot({ profile: "once-" + process.pid });
   try {
+    // The web build has no desktop Gemini bridge, but the shortcut must still work.
+    await page.keyboard.press("Alt+Shift+g");
+    await page.waitForFunction(() => !TypeRGenerative.load().oneGeneration, null, { timeout: 5000 });
     await page.addInitScript(() => {
       if (window !== window.top) return;
       localStorage.setItem("typer.web.textmask", JSON.stringify({ chosen: true, engine: "typer" }));
       localStorage.setItem("typer.web.generative", JSON.stringify({ service: "gemini", matchTones: false }));
       window.requests = [];
       window.bytes = async (canvas) => new Uint8Array(await (await new Promise(resolve => canvas.toBlob(resolve))).arrayBuffer());
-      window.TypeRDesktop = { gemini: {
-        status: async () => ({ connected: true }), onState(callback) { window.googleState = callback; },
-        async generate(id, { image, model, prompt }) {
+      const bridge = (service) => ({
+        status: async () => ({ connected: true }),
+        onState(callback) { window[service + "State"] = callback; },
+        async generate(id, { image, model, prompt, ratio, size }) {
           const input = await createImageBitmap(new Blob([image]));
           const { width, height } = input;
           const canvas = Object.assign(document.createElement("canvas"), { width, height });
@@ -23,7 +27,7 @@ async function main() {
           ctx.drawImage(input, 0, 0);
           input.close();
           const sample = (x, y) => ctx.getImageData(x, y, 1, 1).data[0];
-          requests.push({ width, height, model, prompt, corner: sample(2, 2), text: sample(80, 80) });
+          requests.push({ service, width, height, model, prompt, ratio, size, corner: sample(2, 2), text: sample(80, 80) });
           // A different resolution, with every single pixel changed, even outside the mask.
           canvas.width = Math.ceil(width / 2);
           canvas.height = Math.ceil(height / 2);
@@ -31,11 +35,40 @@ async function main() {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           return { ok: true, value: await bytes(canvas) };
         },
-      } };
+      });
+      window.TypeRDesktop = { gemini: bridge("gemini"), firefly: bridge("adobe") };
+      const fetchOriginal = window.fetch;
+      window.fetch = async (url, options) => {
+        if (String(url).startsWith("https://api.fal.ai/")) return Response.json({ prices: [] });
+        const fal = String(url).startsWith("https://fal.run/");
+        if (!fal && !String(url).startsWith("https://generativelanguage.googleapis.com/")) return fetchOriginal(url, options);
+        const body = JSON.parse(options.body);
+        const parts = body.contents?.[0].parts;
+        const data = fal ? body.image_urls[0].split(",")[1] : parts[1].inline_data.data;
+        const config = body.generationConfig?.imageConfig;
+        const result = await bridge(fal ? "fal" : "google-api").generate(null, {
+          image: Uint8Array.fromBase64(data),
+          model: fal ? url.slice("https://fal.run/".length) : url.split("/models/")[1].split(":")[0],
+          prompt: fal ? body.prompt : parts[0].text,
+          ratio: fal ? body.aspect_ratio : config.aspectRatio,
+          size: fal ? body.resolution : config.imageSize,
+        });
+        const png = result.value.toBase64();
+        return Response.json(fal ? { images: [{ url: "data:image/png;base64," + png }] } : { inlineData: { data: png } });
+      };
     });
     await page.reload();
     await page.waitForFunction(() => window.TypeRApp?.booted);
     page.setDefaultTimeout(15000);
+    // On the batch scan Moji finds the ink, but misses the white outline.
+    await page.route("**/textmask-worker.js", route => route.fulfill({
+      contentType: "text/javascript",
+      body: `self.onmessage = () => {
+        const mask = new Uint8Array(16 * 16);
+        for (let y = 0; y < 12; y++) mask.fill(1, y * 16, y * 16 + 12);
+        self.postMessage({ blocks: [{ type: 2, left: 74, top: 74, right: 90, bottom: 90, mask }] });
+      };`,
+    }));
     await page.evaluate(async () => {
       const { ops, app } = TypeRPhotoshop;
       window.fixture = async (name, width = 620, height = 840, flat = false) => {
@@ -54,6 +87,10 @@ async function main() {
             ctx.fillRect(140 + x, 150, 2, 110);
             if (width === 1689) ctx.fillRect(30 + x, 30, 2, 100);
           }
+        }
+        if (width === 1689) {
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(63, 63, 34, 34);
         }
         ctx.fillStyle = "#000";
         ctx.fillRect(74, 74, 12, 12);
@@ -84,12 +121,10 @@ async function main() {
         const rgb = (x, y) => Array.from(data.slice((y * doc.width + x) * 4, (y * doc.width + x) * 4 + 3));
         return [rgb(80, 80), rgb(190, 208)];
       };
-      TypeRTextMask.detect = async ({ width, height }) => {
-        if (width === 1689) {
-          // TypeR returns blocks with the detector's usual margin already included.
-          return { blocks: [{ type: 2, left: 74, top: 74, right: 90, bottom: 90,
-            x: 67, y: 67, w: 30, h: 30, mask: new Uint8Array(900).fill(1) }] };
-        }
+      const detect = TypeRTextMask.detect;
+      TypeRTextMask.detect = async (page, options) => {
+        const { width, height } = page;
+        if (width === 1689) return detect(page, options);
         const mask = new Uint8Array(width * height);
         if (width !== 700) for (const [x, y] of [[74,74], [184,200]]) {
           for (let j = y; j < y + 16; j++) mask.fill(1, j * width + x, j * width + x + 16);
@@ -180,10 +215,11 @@ async function main() {
     const batch = await page.evaluate(() => requests.slice(2).map(r => [r.width, r.height]));
     assert.deepEqual(batch, [[1689, 2400], [512, 4096]]);
     assert.deepEqual(await page.evaluate(() => requests.slice(1).map(r => r.prompt)), [custom, custom, custom]);
-    assert.equal(await page.evaluate(() => {
+    assert.deepEqual(await page.evaluate(() => {
       const scan = TypeRPhotoshop.app.docs.find(doc => doc.width === 1689);
-      return scan.state.layers.find(layer => layer.paint?.some(op => op.t === "patch")).paint[0].clip.x;
-    }), 64, "automatic batch uses the same extra margin on TypeR blocks");
+      const patch = scan.state.layers.find(layer => layer.paint?.some(op => op.t === "patch")).paint[0];
+      return [patch.clip.x, TypeRPhotoshop.ops.reshapePage(null, scan).data[(80 * scan.width + 63) * 4]];
+    }), [58, 136], "the white outline is fully replaced before the feather starts");
     assert.equal(await page.evaluate(() => TypeRPhotoshop.app.docs.find(doc => doc.width === 660).state.layers.find(layer => layer.clean)?.paint.length), 2);
 
     // Both colours are recovered locally even when Google is disconnected.
@@ -194,7 +230,7 @@ async function main() {
       assert.equal(await page.evaluate(() => requests.length), 4);
     };
     await page.evaluate(async () => {
-      googleState({ connected: false });
+      geminiState({ connected: false });
       await fixture("flat-detected.png", 620, 840, true);
     });
     await button("Detect Text").click();
@@ -224,7 +260,7 @@ async function main() {
     await checkLocal();
     // A custom request still uses the model, even on an entirely plain page.
     await page.evaluate(async () => {
-      googleState({ connected: true });
+      geminiState({ connected: true });
       await fixture("flat-prompt.png", 620, 840, true);
       TypeRPhotoshop.ops.lasso([[60,60],[100,60],[100,100],[60,100]], "new");
     });
@@ -254,7 +290,7 @@ async function main() {
     await page.keyboard.press("Alt+Shift+g");
     await page.waitForFunction(() => TypeRGenerative.load().oneGeneration);
     await page.evaluate(async () => {
-      googleState({ connected: false });
+      geminiState({ connected: false });
       await fixture("retry.png", 680, 840);
       await fixture("offline.png", 620, 840, true);
       TypeRApp.startTextBatch(TypeRPhotoshop.app.docs.slice(-2));
@@ -265,7 +301,7 @@ async function main() {
     assert.equal(await page.evaluate(() => requests.length), 7);
     const failed = page.locator(".gentray__job.is-failed");
     assert.match(await failed.innerText(), /Reconnect to Google/);
-    await page.evaluate(() => googleState({ connected: true }));
+    await page.evaluate(() => geminiState({ connected: true }));
     await failed.getByRole("button", { name: "Try again" }).click();
     await page.waitForFunction(() => TypeRPhotoshop.app.docs.find(doc => doc.width === 680).state.layers.some(l => l.paint?.some(op => op.t === "patch")));
     assert.deepEqual(await page.evaluate(() => requests.slice(7).map(r => r.width)), [680]);
@@ -275,6 +311,75 @@ async function main() {
     await advanced.getByRole("button", { name: "Reset to Default" }).click();
     await saveSettings();
     assert.equal(await page.evaluate(() => TypeRGenerative.load().oneGenerationPrompt), "");
+    // Check every built-in model, including switches within Adobe and fal.ai.
+    await openSettings();
+    const pane = settings.locator(".gensettings");
+    const serviceSelect = pane.getByText("Service", { exact: true }).locator("../select");
+    const modelSelect = pane.getByText("Model", { exact: true }).locator("../select");
+    const models = await page.evaluate(() => Object.entries(TypeRGenerative.SERVICES).map(([name, info]) => [name, info.models]));
+    for (const [service, list] of models) {
+      await serviceSelect.selectOption(service);
+      for (const [id, label] of list) {
+        await modelSelect.selectOption(id);
+        const nano = label.includes("Nano Banana");
+        assert.equal(await pane.getByRole("checkbox", { name: /One Generation/ }).isVisible(), nano, service + "/" + id);
+        assert.equal(await advanced.isVisible(), nano, id);
+      }
+    }
+    await serviceSelect.selectOption("fal");
+    await modelSelect.selectOption("fal-ai/nano-banana-pro/edit");
+    await advanced.locator("summary").click();
+    await prompt.fill(custom);
+    await pane.locator(".gensettings__key input").last().fill("test-fal");
+    await saveSettings();
+    await page.evaluate(() => fixture("fal.png"));
+    await button("Detect Text").click();
+    await button("Remove Text").waitFor();
+    await toggle.waitFor();
+    await page.evaluate(() => remember());
+    await button("Remove Text").click();
+    await done();
+    const fal = await page.evaluate(() => { verify(); return requests.slice(8); });
+    assert.equal(fal.length, 1);
+    assert.deepEqual([fal[0].service, fal[0].model, fal[0].width, fal[0].height, fal[0].prompt, fal[0].ratio, fal[0].size],
+      ["fal", "fal-ai/nano-banana-pro/edit", 620, 840, custom, "3:4", "2K"]);
+
+    // The batch's model can differ from the editor's. Pricing follows its own switch.
+    await page.evaluate(async () => {
+      await fixture("adobe.png");
+      TypeRApp.startTextBatch([TypeRPhotoshop.app.doc]);
+    });
+    const batchModel = modal.locator(".tbatch__generation select");
+    const batchOnce = modal.getByLabel("One Generation");
+    await batchModel.selectOption("fal|fal-ai/nano-banana-2/edit");
+    assert.match(await modal.innerText(), /per picture/);
+    await batchOnce.uncheck();
+    assert.match(await modal.innerText(), /each text over the art/);
+    await batchModel.selectOption("adobe|firefly-fill");
+    assert.equal(await batchOnce.isVisible(), false);
+    await batchModel.selectOption("adobe|gemini-3.1-flash-image");
+    await batchOnce.check();
+    await modal.getByRole("button", { name: "Start Now" }).click();
+    await done();
+    assert.deepEqual(await page.evaluate(() => requests.slice(9).map(r => [r.service, r.model, r.width, r.height, r.prompt])),
+      [["adobe", "gemini-3.1-flash-image", 620, 840, custom]]);
+
+    // A missing API key can be supplied later. Retry must still use the chosen Google
+    // model, even though fal.ai remains selected in the editor.
+    await page.evaluate(async () => {
+      await fixture("google-api.png");
+      TypeRApp.startTextBatch([TypeRPhotoshop.app.doc]);
+    });
+    await batchModel.selectOption("google|gemini-2.5-flash-image");
+    await modal.getByRole("button", { name: "Start Now" }).click();
+    assert.match(await failed.innerText(), /Google Gemini needs an API key/);
+    await openSettings();
+    await pane.locator(".gensettings__key input").first().fill("test-google");
+    await saveSettings();
+    await failed.getByRole("button", { name: "Try again" }).click();
+    await done();
+    assert.deepEqual(await page.evaluate(() => requests.slice(10).map(r => [r.service, r.model, r.width, r.height, r.prompt, r.ratio])),
+      [["google-api", "gemini-2.5-flash-image", 620, 840, custom, "3:4"]]);
     // A Moji block and a mask from a different detector, both already clipped
     // to the lasso. Changing the extra margin cannot fill the hole or leak out.
     for (const engine of ["typer", "safink"]) {
@@ -307,7 +412,7 @@ async function main() {
         assert.deepEqual(inside, [1, false], engine + " respects the lasso with One Generation " + once);
       }
     }
-    console.log("One Generation OK: local white and colour fills without Google, mixed pages, original pixels, manual mask with a hole, detection, undo, batch, custom prompt, shortcut and normal crops");
+    console.log("One Generation OK: Gemini app, Google API, fal.ai, Adobe, local white and colour fills without Google, mixed pages, original pixels, manual mask with a hole, detection, undo, batch, custom prompt, shortcut and normal crops");
   } finally {
     await browser.close();
     server.close();

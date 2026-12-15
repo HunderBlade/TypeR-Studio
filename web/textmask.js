@@ -39,7 +39,7 @@
     const types = [true, true, true, false].map((fallback, i) => typeof saved.types?.[i] === "boolean" ? saved.types[i] : fallback);
     const url = typeof saved.url === "string" && /^https?:\/\//.test(saved.url.trim()) ? saved.url.trim().replace(/\/+$/, "") : "";
     const confidence = Number.isFinite(saved.confidence) ? Math.min(0.95, Math.max(0.05, saved.confidence)) : DEFAULT_CONFIDENCE;
-    return { engine, chosen: saved.chosen === true, types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
+    return { engine, chosen: saved.chosen === true || (engine === "typer" && Boolean(window.TypeRMobile)), types, suggested: saved.suggested === true, on: saved.on !== false || Boolean(url), url: url || API, relay: Boolean(url) && url !== API, typerUrl: typeof saved.typerUrl === "string" ? saved.typerUrl : TYPER_API, confidence: typed(engine) ? TYPER_CONFIDENCE : confidence };
   };
   const enabled = () => load().on;
 
@@ -564,10 +564,43 @@
     return mask;
   };
 
+  // Follow a white outline that crosses the inner edge of the selection.
+  // Only extend short runs that end against darker art. A white page must
+  // not grow the whole selection, and extensions cannot seed other runs.
+  const outlineReach = 5;
+  const includeOutlines = (page, inner, x, y, w, h, scope) => {
+    const extended = inner.slice();
+    const white = (p) => page.data[p] >= 230 && page.data[p + 1] >= 230 && page.data[p + 2] >= 230;
+    const follow = (i, p, step, pixels, room) => {
+      if (room < 2 || inner[i + step] || !white(p)) return;
+      for (let n = 1; n <= Math.min(room, outlineReach + 1); n++) {
+        const q = p + n * pixels;
+        if (scope?.mask && !scope.mask[q / 4]) return;
+        if (white(q)) continue;
+        for (let k = 1; k < n; k++) extended[i + k * step] = 1;
+        return;
+      }
+    };
+    for (let row = 0; row < h; row++) {
+      for (let col = 0; col < w; col++) {
+        const i = row * w + col;
+        if (!inner[i]) continue;
+        const p = ((y + row) * page.width + x + col) * 4;
+        follow(i, p, -1, -4, col);
+        follow(i, p, 1, 4, w - col - 1);
+        follow(i, p, -w, -4 * page.width, row);
+        follow(i, p, w, 4 * page.width, h - row - 1);
+      }
+    }
+    return extended;
+  };
+
   // Keep the grown masks cropped, including their fringe beyond the box.
   const prepareBlocks = (page, blocks, grow, scope) => blocks.map((box) => {
-    const x = Math.max(0, box.left - grow), y = Math.max(0, box.top - grow);
-    const w = Math.min(page.width, box.right + grow) - x, h = Math.min(page.height, box.bottom + grow) - y;
+    const outlined = grow > 2 && (box.type === 1 || box.type === 2);
+    const pad = grow + (outlined ? outlineReach : 0);
+    const x = Math.max(0, box.left - pad), y = Math.max(0, box.top - pad);
+    const w = Math.min(page.width, box.right + pad) - x, h = Math.min(page.height, box.bottom + pad) - y;
     const stride = box.right - box.left;
     // A bubble's fallback on a white background can fill the whole box. Reject
     // predictions whose only strokes were in a hole before that refinement.
@@ -580,7 +613,14 @@
       for (let j = 0; j < box.bottom - box.top; j++) {
         core.set(letters.subarray(j * stride, (j + 1) * stride), (j + box.top - y) * w + box.left - x);
       }
-      mask = clip(dilate(core, w, h, grow), scope, x, y, w);
+      if (outlined) {
+        // Keep the two-pixel inward feather outside the last white pixel.
+        const inner = clip(dilate(core, w, h, grow - 2), scope, x, y, w);
+        mask = dilate(includeOutlines(page, inner, x, y, w, h, scope), w, h, 2);
+      } else {
+        mask = dilate(core, w, h, grow);
+      }
+      clip(mask, scope, x, y, w);
     }
     // Store both the clickable box and the clipped mask in page coordinates.
     const dx = scope?.left || 0, dy = scope?.top || 0;

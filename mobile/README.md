@@ -8,8 +8,8 @@ garde le droit d'écrire dessus : Enregistrer réécrit le PSD d'origine, comme 
 
 ## Comment c'est fait
 
-- `scripts/build-content.js` copie les fichiers du site dans `www/` (les mêmes que l'app de bureau,
-  choisis par git : voir `desktop/scripts/site-files.js`).
+- `scripts/build-content.js` reprend la sélection de `desktop/scripts/site-files.js` et ajoute
+  le pont natif et les styles mobiles au contenu de `www/` avant de calculer son empreinte.
 - `web/mobile.js` et `web/mobile.css` ne sont chargés que dans l'app (`web/index.html`). `mobile.js`
   donne à la page les sélecteurs et les « handles » qu'a le navigateur d'un ordinateur
   (`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`) : tout ce qui marche avec eux
@@ -82,16 +82,46 @@ navigateur ou de Photoshop installé à côté n'y est pas dit, ou est dit autre
   donc de revoir cette vue. À partir de 200 lignes, le panneau ne garde que les rangées visibles :
   sur écran tactile son bloc de script est rendu très haut (`web/panel/index.html`) pour qu'elles
   y soient toutes.
-- Le chapitre revient au lancement suivant, comme les documents ouverts : les accès à ses pages
-  sont gardés (`keepChapter`, `restoreChapter` dans `web/app.js`) et relus une fois les documents
-  revenus ; le script, toujours lié à ses pages, continue. Vaut aussi pour le site quand le
-  navigateur laisse encore lire les fichiers. Si les pages ne reviennent pas, le script est délié
-  et l'app le dit une fois, au lieu de l'erreur du panneau et de son chemin `web-file://`.
-  Vérifié dans Chrome sans écran avec un faux sélecteur de fichiers, pas sur un appareil.
-- Sur écran tactile, une page PSD du chapitre s'enregistre sur son fichier quand on la quitte pour
-  une autre (flèches, liste des pages, ligne du script), puis se ferme comme une page quittée sans
-  changement (`savePageLeft` dans `web/app.js`). Une page PNG ou JPEG, qui demanderait où
-  l'enregistrer, reste ouverte avec ses changements. Vérifié de la même façon.
+- À l’ouverture et à la reprise d’un chapitre, l’app conserve les noms et l’ordre des pages.
+  Elle lit les originaux à la demande. Une page inaccessible garde son numéro. Dans Pages,
+  toucher « Relier… » puis sélectionner le fichier du même nom. Les vignettes des pages visitées
+  sont gardées pendant la session.
+- Au changement de page, le PSD modifié s’enregistre sur son fichier. Pour des images,
+  choisir un dossier dans **Exporter → Enregistrement auto des PSD…**. Sans dossier ou
+  si un PSD de même nom existe déjà, la page modifiée reste ouverte.
+- Pour livrer un chapitre, choisir le format sous « Pages du chapitre » dans Exporter.
+  Cette option inclut les pages fermées et exclut les documents indépendants. L’app liste
+  les remplacements avant confirmation. Annuler arrête le lot après l’écriture en cours.
+  « Réessayer » ne reprend que les échecs.
+- Avant de remplacer un fichier non vide, le pont natif garde l’original dans le dossier
+  privé `TypeRRecovery`. Si l’app s’arrête pendant l’écriture ou si la restauration échoue,
+  elle propose d’enregistrer une copie à l’ouverture suivante. Annuler conserve le secours.
+  Sur iOS, choisir un nom libre dans le sélecteur d’export du système. La protection de
+  l’app intervient une fois que ce sélecteur lui a remis le fichier.
+
+## Détecter le texte sans réseau
+
+Dans **Plus → Détecter le texte**, choisir **Moji → Sur cet appareil**, actif par défaut
+pour une nouvelle installation. La première détection télécharge environ 68 Mo.
+Une fois les fichiers en cache, la détection fonctionne hors ligne. Filtrer les bulles, le hors-bulle,
+les effets sonores et le texte incrusté. L’effacement sur fond uni se fait sur place.
+La reconstruction des dessins dépend du moteur de remplissage choisi. Le modèle LaMa
+et les autres moteurs facultatifs ne sont pas inclus dans le paquet de Moji.
+
+Le worker télécharge le modèle et ONNX Runtime depuis les sources de
+`web/textmask-worker.js` et `web/onnx-worker.js`. Il vérifie leurs empreintes SHA-256
+avant de les conserver dans le cache de la vue web. Si le système libère ce cache,
+le prochain lancement du moteur demande à nouveau une connexion.
+
+Pour tester le contenu embarqué depuis la racine du dépôt, avec Chrome et les dépendances
+du banc de démo, exécuter les commandes suivantes. Le PSD facultatif doit contenir du texte
+détectable. Le test utilise des fichiers simulés. Avec un PSD, il autorise les téléchargements de Moji
+puis vérifie une seconde détection après relance sans accès au réseau externe.
+
+```sh
+node mobile/scripts/build-content.js
+node scripts/test-mobile-workspace.js chemin/vers/page.psd
+```
 
 ## L'adresse de la page
 

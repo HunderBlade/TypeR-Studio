@@ -21,6 +21,19 @@
   const root = document.documentElement;
   const frame = $("panel-frame");
   const stage = $("stage");
+  const prefs = (() => {
+    try { return JSON.parse(localStorage.getItem("typer.touch.workspace")) || {}; }
+    catch { return {}; }
+  })();
+  const remember = () => {
+    try { localStorage.setItem("typer.touch.workspace", JSON.stringify(prefs)); } catch {}
+  };
+  const fold = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
+  const searchField = (label) => {
+    const input = el("input", "tsearch", { type: "search", placeholder: label });
+    input.setAttribute("aria-label", label);
+    return input;
+  };
 
   const el = (tag, className, props, ...children) => {
     const node = document.createElement(tag);
@@ -133,6 +146,7 @@
   const setWriting = (on, focus) => {
     if (writing && !on) keepWriting();
     writing = on;
+    syncPanel();
     editingLine = -1;
     scriptKey = "";
     // A text to write takes the whole sheet
@@ -254,10 +268,12 @@
 
   const sheet = $("t-sheet");
   const native = (id) => el("section", "tview", { id });
-  const NATIVE = { script: native("t-view-script"), position: native("t-view-position"), pages: native("t-view-pages"), more: native("t-view-more"), export: native("t-view-export") };
+  const NATIVE = { extras: native("t-extras"), detection: native("t-detection"), script: native("t-view-script"), position: native("t-view-position"), pages: native("t-view-pages"), more: native("t-view-more"), export: native("t-view-export") };
   Object.values(NATIVE).forEach((view) => $("app").appendChild(view));
 
   const VIEWS = {
+    extras: { title: "Text", element: () => NATIVE.extras },
+    detection: { title: "Detect Text", element: () => NATIVE.detection },
     tools: { title: "Tools", element: () => $("tools"), icon: "wand" },
     script: { title: "Script", element: () => NATIVE.script, icon: "script" },
     styles: { title: "Styles", element: () => $("dock-typer"), panel: "styles", icon: "styles" },
@@ -288,6 +304,27 @@
   const sheetGrip = el("span", "sheet__grip");
   const sheetHead = el("div", "sheet__head", null, sheetGrip, sheetTitle, sheetActions, sheetClose);
   sheet.appendChild(sheetHead);
+  const splitter = el("div", "tsplit", { role: "separator", tabIndex: 0 });
+  splitter.setAttribute("aria-orientation", "vertical");
+  splitter.setAttribute("aria-label", T("Size"));
+  sheet.append(splitter);
+  const resizeDock = (width) => {
+    prefs.width = Math.max(300, Math.min(540, Math.round(width)));
+    root.style.setProperty("--panel-width", prefs.width + "px");
+    splitter.setAttribute("aria-valuenow", prefs.width);
+  };
+  resizeDock(prefs.width || 360);
+  splitter.onpointerdown = (event) => splitter.setPointerCapture(event.pointerId);
+  splitter.onpointermove = (event) => {
+    if (splitter.hasPointerCapture(event.pointerId)) resizeDock(innerWidth - event.clientX);
+  };
+  splitter.onlostpointercapture = remember;
+  splitter.onkeydown = (event) => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    resizeDock(prefs.width + (event.key === "ArrowLeft" ? 20 : -20));
+    remember();
+  };
 
   const roomForSheet = () => {
     const bar = $("t-bar").offsetHeight;
@@ -310,7 +347,9 @@
     const html = doc.documentElement;
     html.classList.toggle("t-touch", Shell.touch);
     html.classList.toggle("t-writing", writing);
-    const view = current && VIEWS[current].panel;
+    const alongside = current === "script" && Shell.side === "dock" && !writing && !Shell.keyboard;
+    root.classList.toggle("paired-styles", alongside);
+    const view = alongside ? "styles" : current && VIEWS[current].panel;
     if (!Shell.touch) delete html.dataset.view;
     else if (view) html.dataset.view = view;
   };
@@ -354,6 +393,9 @@
     const previous = current;
     if (previous && VIEWS[previous].element() !== VIEWS[name].element()) VIEWS[previous].element().classList.remove("is-sheet");
     current = name;
+    root.dataset.touchPanel = name;
+    if (name === "script") scriptSearch.value = "";
+    if (name !== "script") editingLine = -1;
     tall = Boolean(VIEWS[name].tall || options.tall);
     dragged = null;
     VIEWS[name].element().classList.add("is-sheet");
@@ -375,9 +417,12 @@
     } else release();
   }
   function closeSheet() {
+    root.classList.remove("paired-styles");
     if (!current) return;
     VIEWS[current].element().classList.remove("is-sheet");
     current = null;
+    delete root.dataset.touchPanel;
+    editingLine = -1;
     dragged = null;
     if (writing) setWriting(false);
     root.classList.remove("sheet-open");
@@ -427,7 +472,25 @@
   const scriptBody = el("div", "tscript__body");
   // No filter: a phone's picker greys out what it doesn't know (see the files, below)
   const scriptFile = el("input", "", { type: "file", hidden: true });
-  NATIVE.script.append(scriptTabs, scriptBody, scriptFile);
+  const scriptSearch = searchField(T("Search…"));
+  const filterScript = () => {
+    const query = fold(scriptSearch.value);
+    let matchPage = false;
+    for (const item of scriptBody.querySelectorAll(".tline")) {
+      const match = !query || fold(item.textContent).includes(query);
+      if (item.classList.contains("tline--page")) matchPage = match;
+      item.hidden = !match && !matchPage && !item.classList.contains("tline--edit");
+    }
+  };
+  scriptSearch.oninput = filterScript;
+  const returnLine = button("tbtn", "alignMiddle", T("Current line"), () => {
+    scriptSearch.value = "";
+    filterScript();
+    scriptSearch.blur();
+    scriptBody.querySelector(".is-current")?.scrollIntoView({ block: "center" });
+  });
+  const scriptFind = el("div", "tfind", null, scriptSearch, returnLine);
+  NATIVE.script.append(scriptTabs, scriptFind, scriptBody, scriptFile);
   scriptFile.addEventListener("change", () => {
     const files = Array.from(scriptFile.files);
     scriptFile.value = "";
@@ -586,7 +649,7 @@
       const label = number ? number.textContent.trim() : "";
       const main = el("button", "tline__main", { type: "button" }, el("span", "tline__num", { textContent: page ? "" : label }), text, page && label ? el("span", "tline__file", { textContent: label }) : null);
       main.addEventListener("click", () => pickLine(index));
-      const edit = button("tline__edit", "pencil", T("Modify"), () => {
+      const edit = button("tline__edit", "pencil", T("Modify") + " · " + label, () => {
         editingLine = index;
         scriptKey = "";
         renderScript();
@@ -610,6 +673,7 @@
       return;
     }
     const blank = !now.text.trim();
+    scriptFind.hidden = writing || blank;
     const mode = writing ? "write" : blank ? "empty" : "list";
     // The files linked to the pages change without the text
     const files = now.rows.filter((row) => row.classList.contains("m-page")).map((row) => (row.querySelector(".text-line-num") || row).textContent.trim()).join();
@@ -622,6 +686,7 @@
       const top = scriptBody.scrollTop;
       scriptBody.textContent = "";
       scriptBody.appendChild(mode === "write" ? scriptWriting(now) : mode === "empty" ? scriptEmpty() : scriptList(now));
+      filterScript();
       scriptBody.scrollTop = mode === "list" ? top : 0;
       if (head) renderSheetHead();
     }
@@ -684,6 +749,7 @@
     pageCount.textContent = !doc ? "" : at < 0 ? `–/${count}` : `${at + 1}/${count}`;
     pageName.textContent = doc ? `${doc.name}${PS.isDirty(doc) ? " •" : ""}` : "TypeR";
     root.classList.toggle("no-doc", !doc);
+    if (!doc) root.classList.remove("touch-focus");
     barExport().disabled = !doc;
     barsChanged();
   };
@@ -697,6 +763,17 @@
   const ctxHint = el("p", "tctx__hint");
   ctx.append(ctxActions, ctxHint);
 
+  const focusMode = (on) => {
+    closeSheet();
+    root.classList.toggle("touch-focus", on);
+    barsChanged();
+  };
+  const exitFocus = button("tfocus tbtn", "fullScreen", T("Show or Hide All Panels"), () => focusMode(false));
+  stage.parentNode.append(exitFocus);
+  window.addEventListener("keydown", (event) => {
+    if (!Shell.touch || event.defaultPrevented || event.target.closest?.("input,textarea,select,[contenteditable=true],dialog") || !app.doc) return;
+    if (event.key === "Escape" && root.classList.contains("touch-focus") && !current && !App.isEditing()) focusMode(false);
+  });
   const cardText = el("span", "tcard__text");
   const cardCount = el("b", "tcard__count");
   const cardDot = el("i", "tcard__dot");
@@ -711,7 +788,21 @@
       if (line) toast(T(line.pasteOnTap ? "A tap on a bubble now pastes the line." : "A tap on a bubble now only selects it."));
     }, 60);
   });
-  bottom.append(ctx, el("div", "tcard", null, cardBack, cardBody, cardNext, cardTap));
+  const editLine = button("tcard__nav", "pencil", T("Modify"), () => {
+    const now = scriptNow();
+    const line = now?.rows.find((row) => row.classList.contains("m-current"));
+    if (!line) return openSheet("script");
+    editingLine = Number(line.dataset.lineIndex);
+    openSheet("script", { again: true });
+  });
+  const modeName = el("span", "tcard__mode");
+  cardBody.firstChild.prepend(modeName);
+  const collapse = button("tcard__nav", "close", T("Hide"), () => {
+    prefs.hideEmpty = true;
+    remember();
+    renderCard();
+  });
+  bottom.append(ctx, el("div", "tcard", null, cardBack, cardBody, cardNext, editLine, cardTap, collapse));
 
   // A swipe along the line changes line, a tap opens the script
   let swipe = null;
@@ -729,16 +820,23 @@
       swipe = null;
       return;
     }
-    toggleSheet("script");
+    if (!root.classList.contains("no-script") && !root.classList.contains("read-line") &&
+        Shell.side === "bottom" && Shell.kind === "phone" && cardText.scrollHeight > cardText.clientHeight + 1) {
+      root.classList.add("read-line");
+    } else if (root.classList.contains("read-line")) root.classList.remove("read-line");
+    else toggleSheet("script");
   });
 
   const renderCard = () => {
     const line = readScript();
     const blank = !line || line.empty;
     root.classList.toggle("no-script", blank);
+    root.classList.toggle("hide-empty", Boolean(prefs.hideEmpty));
+    modeName.textContent = blank ? "" : T(line.pasteOnTap ? "Paste on tap" : "Select");
     cardCount.textContent = blank ? "" : `${line.at}/${line.total}`;
+    if (cardText.textContent !== line?.line) root.classList.remove("read-line");
     cardText.textContent = blank ? T("Add your script to paste it bubble by bubble.") : line.line;
-    cardStyle.textContent = line && line.style ? line.style : blank ? T("No script") : T("No style");
+    cardStyle.textContent = blank ? "" : line.style || T("No style");
     cardDot.style.background = (line && line.color) || "transparent";
     cardDot.hidden = !(line && line.color);
     cardBack.disabled = blank;
@@ -746,6 +844,7 @@
     const on = Boolean(line && line.pasteOnTap);
     cardTap.classList.toggle("is-on", on);
     cardTap.setAttribute("aria-pressed", String(on));
+    if (ctxKey === "hint") renderHint();
     if (current === "styles" || (current === "script" && pagesLinked() !== shownLinked)) renderSheetHead();
   };
 
@@ -773,7 +872,7 @@
   };
 
   // The size, between its two steps: what's done most to a line just pasted, so it comes first
-  // and says where it is. A tap on the number opens the Character panel.
+  // and says where it is. Tap the number to enter an exact size.
   // The same group heads the panels that adjust a text (Line Breaks, Position…): the size and
   // the breaks are set together until the line fits its bubble.
   const sizeValues = [];
@@ -786,7 +885,13 @@
     const value = el(opensText ? "button" : "span", "tsize__value", opensText ? { type: "button", title: T("Size") } : null);
     if (opensText) {
       value.setAttribute("aria-label", T("Size"));
-      value.addEventListener("click", () => toggleSheet("text"));
+      value.addEventListener("click", async () => {
+        const layer = App.activeTexts()[0];
+        const answer = await App.dialog({ title: T("Size"), fields: [{ id: "size", type: "number", min: 1, step: "any", value: value.textContent, label: T("Size") }] });
+        const number = Number(answer?.size);
+        if (layer && App.activeTexts()[0] === layer && Number.isFinite(number) && number >= 1 && number <= 10000)
+          App.applyTextPatch({ size: number / App.typePixelsPerPoint() }, null, "size");
+      });
     }
     sizeValues.push(value);
     return el("div", "tsize", null, sizeStep(T("Smaller text"), -1, "A−"), value, sizeStep(T("Bigger text"), 1, "A+"));
@@ -806,21 +911,66 @@
 
   // In the order they're needed after a paste: the size, the breaks, the place
   const textActions = () => [
-    action("pencil", T("Modify"), () => App.beginEdit(App.activeTexts()[0]), "tact--main"),
-    action("rotate", T("Rotate"), () => runMenu("Edit", "Free Transform")),
     sizeGroup,
-    action("lines", T("Lines"), () => toggleSheet("lines")),
-    // TypeR's own Align: the text to the middle of the selection, or of the bubble tapped
-    action("alignMiddle", panelText("alignLayer") || T("Align"), () => pressInPanel('[data-tour="align"]')),
-    action("font", T("Text"), () => toggleSheet("text")),
-    action("shapes", T("Shapes"), () => toggleSheet("shapes")),
-    action("nudge", T("Position"), () => toggleSheet("position")),
-    action("copy", T("Duplicate"), () => ops.duplicateLayers()),
-    action("warp", T("Perspective"), () => App.enterSurface(App.activeTexts()[0])),
-    action("trash", T("Delete"), () => ops.deleteLayers()),
+    button("tact tquick", "lines", T("Lines"), () => toggleSheet("lines"), true),
+    button("tact tquick", "alignMiddle", T("Align"), () => pressInPanel('[data-tour="align"]'), true),
+    button("tact tquick", "more", T("More"), () => toggleSheet("extras")),
   ];
+  RENDER.extras = () => {
+    const run = (fn) => () => { closeSheet(); if (App.activeTexts().length) fn(); };
+    NATIVE.extras.replaceChildren(
+      row(T("Modify"), run(() => App.beginEdit(App.activeTexts()[0])), false, "pencil"),
+      row(T("Character"), () => openSheet("text"), false, "font"),
+      row(T("Position"), () => openSheet("position"), false, "nudge"),
+      row(T("Rotate"), run(() => runMenu("Edit", "Free Transform")), false, "rotate"),
+      row(T("Shapes"), () => openSheet("shapes"), false, "shapes"),
+      row(T("Duplicate"), run(() => ops.duplicateLayers()), false, "copy"),
+      row(T("Perspective"), run(() => App.enterSurface(App.activeTexts()[0])), false, "warp"),
+      row(T("Delete"), run(() => ops.deleteLayers()), false, "trash"),
+    );
+  };
+  const detect = App.touchDetection;
+  const detectionRow = () => row(detect.running() ? T("Cancel") : T("Detect Text") + " · " + detectionEngine(), () => {
+    closeSheet();
+    detect.detect();
+  }, !app.doc, "clean");
+  const detectionEngine = () => detect.title();
+  RENDER.detection = () => {
+    const view = NATIVE.detection;
+    view.replaceChildren(detectionRow());
+    const filters = detect.filters();
+    if (filters) view.append(filters);
+    if (detect.selected()) {
+      for (const [mode, title] of [["plain", "Only on Plain Backgrounds"], ["all", "Remove All Text"], ["art", "Only Over the Art (Generative Fill)"]]) {
+        view.append(row(T(title), () => { closeSheet(); detect.remove(mode); }, !app.doc?.state.selection, "clean"));
+      }
+    }
+    for (const item of detect.options()) {
+      if (!item) continue;
+      if (item.heading) view.append(el("p", "tview__label", { textContent: item.heading }));
+      else {
+        const option = row(T(item.title()), () => {
+          if (!item.check) closeSheet();
+          item.action();
+          detectionChanged();
+        }, detect.running() || (!item.check && !app.doc));
+        if (item.check) {
+          option.setAttribute("aria-pressed", String(item.check()));
+          option.classList.toggle("is-picked", item.check());
+        }
+        view.append(option);
+      }
+    }
+  };
+  function detectionChanged() {
+    if (!Shell.touch) return;
+    if (current === "detection") RENDER.detection();
+    ctxKey = "";
+    renderCtx();
+  }
   const selectionActions = () => [
-    action("paste", T("Paste the line"), () => pressInPanel('[data-tour="paste"]'), "tact--main"),
+    detect && action("clean", T(detect.selected() ? "Remove Text" : "Detect Text"), () => openSheet("detection")),
+    action("paste", T("Paste the line"), () => pressInPanel('[data-tour="paste"]'), "tact--main tpaste-line"),
     // Right after the paste: a sound effect selected is most often to be taken out of the art
     window.TypeRGenerative ? action("sparkles", T("Generative Fill"), () => runMenu("Edit", "Generative Fill…")) : null,
     action("inverse", T("Inverse"), () => runMenu("Select", "Inverse")),
@@ -837,6 +987,7 @@
   const ctxDone = button("tctx__done", "close", T("Deselect"), () => {
     if (ctxKey === "text") ops.clearActiveLayers();
     if (app.doc && app.doc.state.selection) runMenu("Select", "Deselect");
+    else if (ctxKey === "detected") ops.quietSelection(null, "Deselect");
   });
   ctx.appendChild(ctxDone);
 
@@ -857,6 +1008,17 @@
 
   const HINT = "Tap a bubble to paste the line. Two fingers zoom and pan; a two-finger tap undoes.";
   let ctxKey = "";
+  const renderHint = () => {
+    const line = readScript();
+    ctxHint.replaceChildren();
+    if (line && !line.empty) {
+      ctxHint.append(button("tact", "script", T("Script"), () => openSheet("script"), true));
+      if (detect) ctxHint.append(button("tact", "clean", T(detect.running() ? "Cancel" : "Detect Text"), detect.detect, true));
+    } else if (detect) {
+      ctxHint.append(button("tact", "clean", T(detect.running() ? "Cancel" : "Detect Text"), detect.detect, true),
+        button("tact tquick", "settings", T("Detect Text options"), () => openSheet("detection")));
+    } else ctxHint.textContent = T("Select");
+  };
   const renderCtx = () => {
     renderSize();
     const doc = app.doc;
@@ -865,6 +1027,7 @@
     let mode = "hint";
     if (!doc || App.isEditing()) mode = "none";
     else if (doc.liveTransform || App.warpedLayer()) mode = "options";
+    else if (detect?.selected()) mode = "detected";
     else if ((tool === "wand" || tool === "move" || tool === "text") && App.activeTexts().length) mode = "text";
     else if (doc.state.selection) mode = "selection";
     else if (tool !== "wand" || Shell.kind === "tablet") mode = "options";
@@ -872,13 +1035,14 @@
     ctxKey = mode;
     options.hidden = mode !== "options";
     ctxHint.hidden = mode !== "hint";
-    ctxHint.textContent = T(HINT);
-    ctxActions.hidden = mode !== "text" && mode !== "selection";
+    if (mode === "hint") renderHint();
+    ctxActions.dataset.mode = mode;
+    ctxActions.hidden = !["text", "selection", "detected"].includes(mode);
     ctxDone.hidden = ctxActions.hidden;
     ctxActions.textContent = "";
     ctxActions.scrollLeft = 0;
     if (mode === "text") ctxActions.append(...textActions());
-    if (mode === "selection") ctxActions.append(...selectionActions().filter(Boolean));
+    if (mode === "selection" || mode === "detected") ctxActions.append(...selectionActions().filter(Boolean));
     renderEdges();
   };
 
@@ -891,7 +1055,7 @@
     } catch (error) {
       return;
     }
-    if (Shell.kind === "tablet") toast(T(HINT), true);
+    if (Shell.kind === "tablet" && pastesOnTap()) toast(T(HINT), true);
   };
 
   /* --------------------------------- the nav ---------------------------------- */
@@ -961,6 +1125,13 @@
 
   /* ----------------------------------- tools ---------------------------------- */
 
+  const fingerOptions = () => {
+    const finger = el("select");
+    for (const label of ["Auto", "Draw with finger", "Stylus only"]) finger.add(new Option(T(label), label));
+    finger.value = prefs.finger || "Auto";
+    finger.onchange = () => { prefs.finger = finger.value; remember(); };
+    return el("label", "tview__field", null, el("span", "", { textContent: T("Brush") }), finger);
+  };
   const toolsExtra = el("div", "tools__opts");
   const renderToolOptions = () => {
     toolsExtra.textContent = "";
@@ -975,7 +1146,9 @@
       input.addEventListener("change", () => change(input.checked));
       return el("label", "tools__check", null, input, el("span", "", { textContent: label }));
     };
+    if (detect) toolsExtra.append(row(T("Detect Text"), () => openSheet("detection"), !app.doc, "clean"));
     toolsExtra.append(
+      fingerOptions(),
       el("label", "tools__range", null, el("span", "", { textContent: T("Tolerance") }), tolerance, shown),
       check(T("Contiguous"), app.contiguous !== false, (on) => { app.contiguous = on; }),
       check(T("Sample all layers"), app.sampleAll, (on) => { app.sampleAll = on; }),
@@ -1008,6 +1181,7 @@
 
   /* ------------------------------------ pages --------------------------------- */
 
+  const previews = new WeakMap();
   const thumbs = new WeakMap();
   const thumbnail = (doc) => {
     const known = thumbs.get(doc);
@@ -1018,6 +1192,7 @@
     const context = canvas.getContext("2d");
     context.imageSmoothingQuality = "high";
     context.drawImage(full, 0, 0, canvas.width, canvas.height);
+    full.width = full.height = 0;
     thumbs.set(doc, { state: doc.state, canvas });
     return canvas;
   };
@@ -1035,7 +1210,19 @@
     // A chapter's pages first, opened or not yet; then what else is open
     const book = App.chapter();
     const entries = [];
-    if (book) book.pages.forEach((page, index) => entries.push({ name: page.name, doc: page.doc, number: index + 1, go: () => App.goToPage(index) }));
+    if (book) {
+      const jump = el("input", "tsearch", { type: "number", min: 1, max: book.pages.length, inputMode: "numeric", placeholder: T("Page") });
+      jump.setAttribute("aria-label", T("Page"));
+      const go = () => {
+        if (!jump.value || !jump.reportValidity()) return;
+        App.goToPage(Number(jump.value) - 1);
+        after();
+      };
+      jump.onkeydown = (event) => { if (event.key === "Enter") go(); };
+      const count = el("span", "tpage-count", { textContent: ((book.at < 0 ? book.last : book.at) + 1) + " / " + book.pages.length });
+      view.prepend(el("div", "tfind", null, count, jump, button("tbtn", "forward", T("Open"), go)));
+    }
+    if (book) book.pages.forEach((page, index) => entries.push({ ref: page.ref, name: page.name, doc: page.doc, number: index + 1, go: () => App.goToPage(index) }));
     app.docs.forEach((doc, index) => {
       if (!entries.some((entry) => entry.doc === doc)) entries.push({ name: doc.name, doc, number: book ? null : index + 1 });
     });
@@ -1043,9 +1230,12 @@
     entries.forEach((entry) => {
       const { doc } = entry;
       const picture = el("span", "tpage__picture");
-      const label = `${entry.number ? `${entry.number}. ` : ""}${doc ? doc.name : entry.name}${doc && PS.isDirty(doc) ? " •" : ""}`;
+      const status = entry.ref?.missing ? T("Relink…") : doc && App.saving(doc) ? T("Saving…") : doc && PS.isDirty(doc) ? T("Modified") : entry.ref?.saved ? T("Saved") : "";
+      const label = `${entry.number ? `${entry.number}. ` : ""}${doc ? doc.name : entry.name}`;
       const open = el("button", "tpage__open", { type: "button" }, picture, el("span", "tpage__name", { textContent: label }));
+      if (status) open.append(el("small", "tpage-status", { textContent: status }));
       open.addEventListener("click", () => {
+        if (entry.ref?.missing) return App.relinkPage(entry.ref);
         if (entry.go) entry.go();
         else App.switchDoc(doc);
         after();
@@ -1057,12 +1247,16 @@
       grid.appendChild(el("div", `tpage${doc && doc === app.doc ? " is-on" : ""}`, null, open, remove));
       // Not open yet: its number stands for it
       if (!doc) {
-        picture.appendChild(el("span", "tpage__number", { textContent: entry.number, ariaHidden: "true" }));
+        picture.appendChild(previews.get(entry.ref) || el("span", "tpage__number", { textContent: entry.number, ariaHidden: "true" }));
         return;
       }
       // One at a time: drawing a page takes a moment, and a chapter has many
       setTimeout(() => {
-        if (turn === pagesTurn && app.docs.includes(doc)) picture.appendChild(thumbnail(doc));
+        if (turn === pagesTurn && app.docs.includes(doc)) {
+          const image = thumbnail(doc);
+          if (entry.ref) previews.set(entry.ref, image);
+          picture.appendChild(image);
+        }
       }, 60 * drawn++ + 30);
     });
     grid.appendChild(button("tpage tpage--add", "plus", T("Open a file"), App.openDialog, true));
@@ -1077,27 +1271,42 @@
   };
   RENDER.export = () => {
     const view = NATIVE.export;
+    view.scrollTop = 0;
     view.textContent = "";
     const doc = app.doc;
     const after = (run) => () => {
       closeSheet();
       run();
     };
-    view.append(
-      row(T("Save"), after(() => App.save()), !doc, "share"),
-      row(T("Export as PNG…"), after(() => App.exportImage("image/png")), !doc),
-      row(T("Export as JPEG…"), after(() => App.exportImage("image/jpeg")), !doc),
-      row(T("Export as WebP…"), after(() => App.exportImage("image/webp")), !doc || !App.canWriteWebp),
-    );
-    if (app.docs.length > 1) {
-      view.append(
-        el("p", "tview__label", { textContent: fill(T("All {count} pages"), { count: app.docs.length }) }),
-        row("PNG", after(() => App.exportAllPages("image/png"))),
-        row("JPEG", after(() => App.exportAllPages("image/jpeg"))),
-        ...(App.canWriteWebp ? [row("WebP", after(() => App.exportAllPages("image/webp")))] : []),
-        row(T("Batch Save…"), after(() => App.batchSave())),
-      );
+    const book = App.chapter();
+    const formats = [["PNG", "image/png"], ["JPEG", "image/jpeg"], ...(App.canWriteWebp ? [["WebP", "image/webp"]] : [])];
+    view.append(row(T("Save"), after(() => App.save()), !doc, "share"),
+      row(T("Save As…"), after(() => App.saveAs(app.doc)), !doc));
+    if (book && window.showDirectoryPicker && (book.output || book.pages.some((page) => /\.(png|jpe?g|webp|tiff?)$/i.test(page.name)))) {
+      view.append(row(T("Auto-save PSDs…") + " · " + (book.output || T("Off")), async () => {
+        await App.chooseChapterOutput();
+        RENDER.export();
+      }, false, "folder"));
     }
+    const group = (title, scope) => {
+      const buttons = el("div", "tformats");
+      for (const [label, type] of formats) {
+        const item = button("btn", null, label, after(() => {
+          prefs.format = type;
+          remember();
+          if (scope) App.exportTouchPages(type, scope);
+          else App.exportImage(type);
+        }), true);
+        item.classList.toggle("btn--main", type === (prefs.format || "image/png"));
+        item.setAttribute("aria-label", title + " · " + label);
+        buttons.append(item);
+      }
+      view.append(el("p", "tview__label", { textContent: title }), buttons);
+    };
+    if (doc) group(doc.name);
+    if (book) group(T("Pages of the Chapter") + " · " + book.pages.length, "chapter");
+    if (app.docs.length > 1) group(T("Open Documents") + " · " + app.docs.length, "open");
+    if (book || app.docs.length > 1) view.append(row(T("Batch Save…"), after(() => App.batchSave())));
   };
 
   /* ------------------------------------ more ---------------------------------- */
@@ -1111,8 +1320,11 @@
   };
   RENDER.more = () => {
     const view = NATIVE.more;
+    view.scrollTop = 0;
     view.textContent = "";
     App.renderMenusState();
+    view.append(row(T("Focus mode"), () => focusMode(true), !app.doc, "fullScreen"));
+    if (detect) view.append(row(T("Detect Text") + " · " + detectionEngine(), () => openSheet("detection"), false, "clean"));
     view.append(
       row(T("Pages"), () => openSheet("pages"), false, "copy"),
       row(T("History"), () => openSheet("history"), false, "undo"),
@@ -1134,6 +1346,13 @@
       row(T("TypeR Settings"), () => openPanelPart('[data-tour="settings"]'), false, "tag"),
       row(T("Full TypeR Panel"), () => openSheet("panel"), false, "script"),
     );
+    if (prefs.hideEmpty) view.append(row(T("Show") + " · " + T("Script"), () => {
+      prefs.hideEmpty = false;
+      remember();
+      renderCard();
+      closeSheet();
+    }, false, "script"));
+    view.append(fingerOptions());
     App.MENUS.forEach(([group, items], index) => {
       // TypeR's commands are in its own sheet here, the panel's settings just above
       if (group === "Window" || group === "TypeR") return;
@@ -1146,10 +1365,12 @@
         const item = entry.sub;
         const disabled = item.enabled ? !item.enabled() : false;
         const name = T(item.title ? item.title() : item.label);
-        list.appendChild(row(entry.parent ? `${T(entry.parent.label)} › ${name}` : name, () => {
+        const command = row(entry.parent ? `${T(entry.parent.label)} › ${name}` : name, () => {
           closeSheet();
           item.action();
-        }, disabled));
+        }, disabled);
+        command.dataset.key = [group, entry.parent?.label, item.label].join("/");
+        list.append(command);
       });
       const details = el("details", "tgroup", { open: index === 0 }, el("summary", "", { textContent: T(group) }), list);
       view.appendChild(details);
@@ -1173,6 +1394,66 @@
     view.append(row(T("Support the project"), () => window.open(App.KOFI, "_blank", "noopener"), false, "heart"));
     // A computer's interface on a phone's screen is of no use; a tablet with a mouse can want it
     if (!(IN_APP && Shell.kind === "phone")) view.append(row(T("Desktop Interface"), () => Shell.prefer("desktop")));
+    const search = searchField(T("Search tools and commands…"));
+    const shortcuts = el("div", "tshortcuts");
+    const aliases = new Map([
+      [T("Fonts"), "font typeface typographie caractères"],
+      [T("History"), "undo redo annuler rétablir"],
+      [T("Batch Save…"), "batch export lot chapitre psd"],
+      [T("Detect Text"), "moji détection bulles sfx"],
+    ]);
+    const commands = new Map();
+    const pinned = new Set(prefs.pinned || []);
+    const recent = prefs.recent || [];
+    const redraw = () => {
+      shortcuts.replaceChildren();
+      for (const key of [...pinned, ...recent.filter((key) => !pinned.has(key)).slice(0, 3)]) {
+        const item = commands.get(key);
+        if (item) shortcuts.append(row(item.textContent, () => item.click(), item.disabled, pinned.has(key) ? "★" : "↶"));
+      }
+    };
+    const groups = [...view.children];
+    const rows = [...view.querySelectorAll(".trow")];
+    rows.forEach((item) => {
+      const key = item.dataset.key || "quick/" + item.textContent.split(" · ")[0];
+      commands.set(key, item);
+      item.addEventListener("click", () => {
+        prefs.recent = [key, ...recent.filter((id) => id !== key)].slice(0, 8);
+        remember();
+      });
+      const pin = button("tpin", null, T("Favourites") + " · " + item.textContent, () => {
+        if (pinned.has(key)) pinned.delete(key); else pinned.add(key);
+        prefs.pinned = [...pinned];
+        remember();
+        paint();
+        redraw();
+      });
+      const paint = () => {
+        pin.textContent = pinned.has(key) ? "★" : "☆";
+        pin.setAttribute("aria-pressed", String(pinned.has(key)));
+      };
+      paint();
+      const wrap = el("div", "tcommand");
+      item.replaceWith(wrap);
+      wrap.append(item, pin);
+      const alias = aliases.get(item.textContent.split(" · ")[0]) || "";
+      wrap.dataset.match = fold([item.textContent, alias, key, wrap.closest("details")?.querySelector("summary")?.textContent].join(" "));
+    });
+    const details = [...view.querySelectorAll("details")];
+    const opened = details.map((group) => group.open);
+    search.oninput = () => {
+      const query = fold(search.value);
+      shortcuts.hidden = Boolean(query);
+      for (const item of rows) item.parentNode.hidden = !item.parentNode.dataset.match.includes(query);
+      for (const group of groups) if (group.matches("label")) group.hidden = Boolean(query);
+      details.forEach((group, i) => {
+        group.hidden = !group.querySelector(".tcommand:not([hidden])");
+        group.open = Boolean(query) || opened[i];
+      });
+      view.scrollTop = 0;
+    };
+    redraw();
+    view.prepend(search, shortcuts);
   };
 
   /* ------------------------------ the panel's news ---------------------------- */
@@ -1280,6 +1561,7 @@
       optionsMoved = false;
     }
     if (!Shell.touch) {
+      root.classList.remove("touch-focus");
       closeSheet();
       syncPanel();
       return;
@@ -1295,7 +1577,7 @@
     renderCtx();
     renderBar();
     // Beside the page, the script waits open
-    if (Shell.side === "dock" && !current && !Shell.keyboard && !dockClosedByHand) openSheet("script");
+    if (Shell.side === "dock" && !current && !Shell.keyboard && !dockClosedByHand && !root.classList.contains("touch-focus")) openSheet("script");
   };
   let dockClosedByHand = false;
   sheetClose.addEventListener("click", () => { dockClosedByHand = true; });
@@ -1369,7 +1651,9 @@
       renderBar();
       renderCtx();
     }
+    if (type === "saved" && current === "pages") RENDER.pages();
     if (type === "document") {
+      if (current === "extras") closeSheet();
       held = null;
       if (detail) showGesturesOnce();
       if (current === "pages") RENDER.pages();
@@ -1436,6 +1720,12 @@
     return Boolean(line && line.pasteOnTap && !line.empty);
   };
 
-  window.TypeRTouch = { panelChanged, openSheet, closeSheet, chapterChanged, pastesOnTap, barsState, barsDo };
+  const drawWithFinger = () => prefs.finger === "Draw with finger" ? true : prefs.finger === "Stylus only" ? false : null;
+  const leaving = (doc, page) => {
+    if (!doc || !page) return;
+    if (PS.isDirty(doc)) page.saved = false;
+    try { previews.set(page, thumbnail(doc)); } catch {}
+  };
+  window.TypeRTouch = { leaving, drawWithFinger, detectionChanged, panelChanged, openSheet, closeSheet, chapterChanged, pastesOnTap, barsState, barsDo };
   barsChanged();
 })();

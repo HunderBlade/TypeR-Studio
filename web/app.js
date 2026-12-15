@@ -274,7 +274,7 @@
   const dialog = ({ title, body, fields, ok, cancel, also, link, ready, keepOpen }) => new Promise((resolve) => {
     const modal = ui.modal;
     modal.textContent = "";
-    modal.className = "modal";
+    modal.className = "modal modal--form";
     modal.onkeydown = null;
     modal.onpointerdown = null;
     modal.onpointermove = null;
@@ -333,7 +333,7 @@
       modal.close();
       resolve(value);
     };
-    if (ready) ready(inputs, middle, done);
+    if (ready) ready(inputs, middle, done, head);
     if (cancel !== false) {
       const no = document.createElement("button");
       no.type = "button";
@@ -381,6 +381,7 @@
     };
     modal.showModal();
     const first = Object.values(inputs)[0];
+    if (Shell.touch && modal.classList.contains("modal--settings")) return;
     if (first) {
       first.focus();
       if (first.select) first.select();
@@ -5788,7 +5789,7 @@
             buttons[key].classList.toggle("is-on", key === name);
             buttons[key].setAttribute("aria-current", key === name ? "page" : "false");
           });
-          if (name === "generative") setTimeout(generative.focusKey);
+          if (name === "generative" && !Shell.touch) setTimeout(generative.focusKey);
         };
         [["general", T("General"), "settings"], ["appearance", T("Appearance"), "eye"], ["generative", T("Generative Fill"), "sparkles"], ["shortcuts", T("Keyboard Shortcuts"), "keyboard"]].filter(([name]) => panes[name]).forEach(([name, text, icon]) => {
           const button = document.createElement("button");
@@ -5841,8 +5842,40 @@
           });
         }
         main.append(...Object.values(panes));
+        const initial = panes[tab] ? tab : "general";
+        if (Shell.touch) {
+          // A native section picker keeps every destination in reach even
+          // when translated names are longer than the width of the phone.
+          const picker = document.createElement("select");
+          picker.setAttribute("aria-label", title.textContent);
+          for (const [key, button] of Object.entries(buttons)) picker.add(new Option(button.textContent, key));
+          const tools = [...nav.querySelectorAll(".settings__away")];
+          tools.forEach((button, index) => picker.add(new Option(button.textContent + " ↗", String(index))));
+          let section = initial;
+          picker.value = section;
+          picker.addEventListener("change", () => {
+            if (panes[picker.value]) {
+              section = picker.value;
+              open(section);
+            } else {
+              const tool = tools[Number(picker.value)];
+              picker.value = section;
+              tool.click();
+            }
+          });
+          // iOS opens a select immediately if showModal focuses it.
+          nav.tabIndex = -1;
+          nav.autofocus = true;
+          nav.setAttribute("aria-label", title.textContent);
+          nav.replaceChildren(title, picker);
+          middle.addEventListener("submit", (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            document.activeElement?.blur();
+          });
+        }
         middle.append(nav, main);
-        open(panes[tab] ? tab : "general");
+        open(initial);
       },
       fields: [
         { id: "lang", label: T("Interface language"), value: lang, options: Object.keys(LANGUAGES).map((code) => [code, LANGUAGES[code]]) },
@@ -6823,7 +6856,7 @@
     const texts = box ? activeTexts() : [];
     const moving = (gesture && gesture.moved) || (app.doc && app.doc.live);
     // A page under review has its own bar, at the top
-    if (!settings.taskBar || (Shell.touch && !textStep()) || moving || reviewShown()) {
+    if (!settings.taskBar || Shell.touch || moving || reviewShown()) {
       taskBar.hidden = true;
       return;
     }
@@ -6859,11 +6892,11 @@
   // prompt, or none to take the text out and redraw what it hid. The picture comes from the
   // person's own key, at Google (Gemini) or fal.ai, and lands on a new layer, aligned on the page.
   const gen = { open: false, prompt: "", focus: false };
-  const oneGeneration = (account) => account?.service === "gemini" && account.oneGeneration;
-  const oneGenerationHint = () => T("Save credits by sending the whole page to Gemini once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.");
+  const oneGeneration = (account) => Boolean(account?.oneGeneration && Gen.supportsOneGeneration(account));
+  const oneGenerationHint = () => T("Save credits by sending the whole page to Nano Banana once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.");
   const toggleOneGeneration = () => {
     const account = Gen.load();
-    if (account.service !== "gemini") return;
+    if (!Gen.supportsOneGeneration(account)) return;
     account.oneGeneration = !account.oneGeneration;
     if (!Gen.save(account)) toast(keyNotKeptText(), true);
     else refreshDetectedMargin(account);
@@ -6874,7 +6907,7 @@
   const generationControls = () => {
     const model = genModelButton();
     const account = Gen.load();
-    if (account.service !== "gemini") return [model];
+    if (!Gen.supportsOneGeneration(account)) return [model];
     const label = document.createElement("label");
     label.className = "ctxbar__once";
     label.title = [oneGenerationHint(), keyLabel(setupKeysOf("One Generation"))].filter(Boolean).join(" · ");
@@ -7008,6 +7041,7 @@
       else if (Math.abs(one.large - one.usd) > 1e-9) price.textContent = fill(T("{price} per picture, {large} for a large selection (sent at 2K)."), { price: money(one.usd), large: money(one.large) });
       else price.textContent = fill(T("{price} per picture."), { price: money(one.usd) });
       showLocal();
+      showOnce();
     };
     // A model on this device: whether it's downloaded, with a button to download it ahead of the
     // first fill or to free its room, and the download's progress while it runs
@@ -7127,7 +7161,6 @@
       quality[modelSelect.value] = qualitySelect.value;
       showModels();
     });
-    showModels();
     // What it has cost so far, on this device
     const total = hint("");
     total.className = "modal__hint gensettings__spent";
@@ -7405,12 +7438,12 @@
     });
     switches.appendChild(advanced);
     const showOnce = () => {
-      onceSwitch.parentElement.hidden = service !== "gemini";
-      advanced.hidden = service !== "gemini" || !onceSwitch.checked;
+      const supported = Gen.supportsOneGeneration({ service, models, custom });
+      onceSwitch.parentElement.hidden = !supported;
+      advanced.hidden = !supported || !onceSwitch.checked;
     };
     onceSwitch.addEventListener("change", showOnce);
-    serviceSelect.addEventListener("change", showOnce);
-    showOnce();
+    showModels();
     const tonesSwitch = addSwitch(T("Match the page's tones"), T("Adapts the generated area's brightness to the page."), saved.matchTones !== false);
     pane.appendChild(switches);
     // The keys, one per service
@@ -7561,6 +7594,7 @@
       case "adobejob": return T("Adobe lost this generation on its side, often for a moment. Try again, or choose fal.ai or Google in Generative Fill's settings.");
       case "download": return fill(T("{model} couldn't be downloaded. Check the connection and try again."), { model: modelName(settings) }) + detail;
       case "local": return (Gen.isFlux(Gen.modelOf(settings)) ? fill(T("{model} couldn't run on this computer."), { model: modelName(settings) }) : IN_APP ? T("LaMa Manga couldn't run on this device.") : T("LaMa Manga couldn't run in this browser.")) + detail;
+      case "nokey": return fill(T("{service} needs an API key."), { service });
       case "key": return fill(T("{service} refused the key. Check it in Generative Fill's settings."), { service }) + detail;
       case "quota": return fill(T("{service} says the quota or the balance is used up."), { service }) + detail;
       case "blocked": return T("The model refused this picture or this prompt.") + detail;
@@ -7626,10 +7660,10 @@
       renderGenTray();
       return;
     }
-    // A One Generation batch can start offline. Only pages that need Gemini
+    // A One Generation batch can start offline. Only pages that need the model
     // get the tray's reconnect and retry actions.
     if (job.wholePage && !Gen.ready(job.account)) {
-      const kind = "googleauth";
+      const kind = job.account.service === "gemini" ? "googleauth" : job.account.service === "adobe" ? "adobeauth" : "nokey";
       Object.assign(job, { state: "failed", kind, message: generativeMessage({ kind }, job.account) });
       renderGenTray();
       return;
@@ -7735,7 +7769,7 @@
     });
     const active = genJobs.filter((job) => job.state === "drawing" || job.state === "aligning");
     let running = active.length;
-    // Gemini serves one request at a time. Leave the other pages as selections until needed.
+    // Only keep one full page in memory for generation and alignment at a time.
     let pageRunning = active.some((job) => job.wholePage);
     const now = Date.now();
     let next = Infinity;
@@ -7886,7 +7920,10 @@
     if (!cache) detections.set(doc, cache = new Map());
     const held = options.scope ? null : cache.get(engine);
     if (held?.key === key) return held;
-    const found = await TextMask.detect(pixels, { ...options, grow: textGrow(doc) });
+    // Moji often stops at the ink. Leave room for a pale outline and the
+    // two-pixel inward feather while the mask is still clipped to the lasso.
+    const grow = textGrow(doc) + (TextMask.typed(engine) ? 3 : 0);
+    const found = await TextMask.detect(pixels, { ...options, grow });
     found.key = key;
     if (options.scope) found.scope = options.scope;
     if (found.fellBack) toast(T("The online detection is busy or can't be reached: Moji works on this device for now."));
@@ -7913,6 +7950,7 @@
     const selection = ops.fullMaskSelection(full, "text");
     ops.quietSelection(selection, "Detect Text", coalesce);
     textSteps.set(doc.history[doc.historyIndex], step);
+    window.TypeRTouch?.detectionChanged();
     found.blocks = blocks;
     taskBarKey = reviewBarKey = "";
     schedule(false);
@@ -7986,10 +8024,11 @@
     group.append(name);
     typeNames.forEach((name, i) => {
       const label = document.createElement("label");
-      label.title = typeLabel(i) + (step ? " (" + keyLabel("Alt+" + (i + 1)) + ")" : "");
+      label.title = typeLabel(i) + (step && !Shell.touch ? " (" + keyLabel("Alt+" + (i + 1)) + ")" : "");
       const input = document.createElement("input");
       input.type = "checkbox";
       input.checked = types[i];
+      if (Shell.touch) input.setAttribute("aria-label", typeLabel(i) + (step ? " (" + step.blocks.filter((block) => block.type === i).length + ")" : ""));
       input.addEventListener("change", () => {
         if (step) toggleType(i);
         else {
@@ -8070,6 +8109,7 @@
     let found;
     textFind.controller = new AbortController();
     textFind.running = true;
+    window.TypeRTouch?.detectionChanged();
     const task = background(onPage(T("Finding the text…"), doc));
     taskBarKey = "";
     renderOptions();
@@ -8086,6 +8126,7 @@
       return;
     } finally {
       textFind.running = false;
+      window.TypeRTouch?.detectionChanged();
       textFind.controller = null;
       task.done();
       taskBarKey = "";
@@ -8127,7 +8168,7 @@
     schedule(false);
   };
   // Check even tiny marks before deciding the entire selection can be painted locally.
-  // If any part needs drawing, keep the page and the original selection intact for Gemini.
+  // If any part needs drawing, keep the page and the original selection intact for the model.
   const onePageTargets = (doc, selection, mask) => {
     const target = selection || ops.fullMaskSelection(mask, "text", doc);
     if (!target) return { plain: [], targets: [] };
@@ -8545,7 +8586,8 @@
           if (app.docs.includes(job.doc)) {
             actions.appendChild(iconButton("redo", T("Try again"), false, () => {
               // Retrying a whole page must never send it to a different service.
-              const account = job.wholePage ? job.account : Gen.load();
+              const current = Gen.load();
+              const account = job.wholePage ? { ...job.account, keys: current.keys } : current;
               Object.assign(job, { state: "waiting", message: "", kind: "", cost: null, started: 0, ended: 0, percent: 0, download: null, controller: new AbortController(), account });
               startJobs();
               renderGenTray();
@@ -8610,16 +8652,37 @@
       return;
     }
     const promptless = !Gen.takesPrompt(Gen.load());
+    let draft = gen.prompt;
     const values = await dialog({
       title: T("Generative Fill"),
       body: promptless ? T("LaMa Manga redraws the selection from what surrounds it, on this device.") : T("Leave the prompt empty to take the text out and redraw what it hid."),
       ok: T("Generate"),
-      also: T("Settings…"),
+      also: Shell.touch ? null : T("Settings…"),
       fields: promptless ? [] : [{ id: "prompt", label: T("Prompt"), value: gen.prompt }],
+      ready: (inputs, middle, done, head) => {
+        if (!Shell.touch) return;
+        ui.modal.classList.add("modal--generate");
+        if (inputs.prompt) {
+          inputs.prompt.enterKeyHint = "go";
+          inputs.prompt.dir = "auto";
+        }
+        const options = iconButton("settings", T("Settings…"), false, () => {
+          draft = inputs.prompt?.value ?? draft;
+          done({ also: true });
+        });
+        options.removeAttribute("aria-pressed");
+        options.classList.add("generate-settings");
+        head.append(options);
+      },
     });
     if (!values) return;
     if (values.also) {
+      const doc = app.doc;
       await generativeSettings();
+      if (Shell.touch && app.doc === doc && !ui.modal.open) {
+        gen.prompt = draft;
+        return openGenerative();
+      }
       return;
     }
     if (!promptless) gen.prompt = values.prompt;
@@ -8809,8 +8872,9 @@
     });
     return list;
   };
-  const accountFor = (choice) => {
+  const accountFor = (choice, once) => {
     const account = Gen.load();
+    account.oneGeneration = once;
     const at = String(choice).indexOf("|");
     const service = at > 0 ? choice.slice(0, at) : "";
     if (!Gen.SERVICES[service]) return account;
@@ -8822,9 +8886,15 @@
     if (account.service === "adobe") return T("Uses Adobe generative credits · experimental.");
     if (account.service === "gemini") return T("Uses your Google AI image limits · experimental.");
     if (Gen.isLocal(account.service)) return fill(T("{model} runs on this device: nothing to pay."), { model: modelName(account) });
-    if (!Gen.ready(account)) return fill(T("{service} needs its key: Generative Fill's settings open before it starts."), { service: serviceName(account.service) });
+    const once = oneGeneration(account);
+    if (!Gen.ready(account)) {
+      if (once) return generativeMessage({ kind: "nokey" }, account);
+      return fill(T("{service} needs its key: Generative Fill's settings open before it starts."), { service: serviceName(account.service) });
+    }
     const price = Gen.priceOf(account, account.service, Gen.modelOf(account));
-    return price && !price.free && price.usd > 0 ? fill(T("About {price} for each text over the art, billed by {service}."), { price: money(price.usd), service: serviceName(account.service) }) : "";
+    if (!price || price.free || !(price.usd > 0)) return "";
+    if (once) return fill(T("{price} per picture."), { price: money(price.usd) });
+    return fill(T("About {price} for each text over the art, billed by {service}."), { price: money(price.usd), service: serviceName(account.service) });
   };
   // Files picked for the batch, not yet opened; none if cancelled
   const pickBatchFiles = async () => {
@@ -8945,6 +9015,8 @@
     engineLabel.title = T("Detection engine");
     const generation = document.createElement("div");
     generation.className = "tbatch__generation";
+    const price = document.createElement("p");
+    price.className = "modal__hint";
     const once = document.createElement("div");
     once.className = "tbatch__once";
     let inputs = null;
@@ -8957,7 +9029,11 @@
       all.indeterminate = count > 0 && count < pages.length;
       buttons.forEach((button) => { button.disabled = !count; });
       generation.hidden = inputs.which.value === "plain";
-      once.hidden = !inputs.model?.value.startsWith("gemini|");
+      if (inputs.model) {
+        const selected = accountFor(inputs.model.value, inputs.once.checked);
+        once.hidden = !Gen.supportsOneGeneration(selected);
+        price.textContent = removalPrice(selected);
+      }
     };
     all.addEventListener("change", () => {
       pages.forEach(({ box }) => { box.checked = all.checked; });
@@ -8967,8 +9043,8 @@
     const choices = Gen ? modelChoices(account) : [];
     const current = Gen ? `${account.service}|${Gen.modelOf(account)}` : "";
     const fields = [{ id: "which", label: T("Text to remove"), value: Gen ? (["all", "art", "plain"].includes(saved.which) ? saved.which : "all") : "plain", options: Gen ? [["all", T("All the text")], ["art", T("Only Over the Art (Generative Fill)")], ["plain", T("Only on Plain Backgrounds")]] : [["plain", T("Only on Plain Backgrounds")]] }];
-    if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices, hint: (value) => removalPrice(accountFor(value)) });
-    if (Gen?.SERVICES.gemini) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Gemini receives the whole page once. Only selected areas change.") });
+    if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices });
+    if (Gen) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Nano Banana receives the whole page once. Only selected areas change.") });
     const answer = (values, review) => {
       const docs = pages.filter(({ box, doc, ref }) => box.checked && (ref ? chapter && chapter.pages.includes(ref) : app.docs.includes(doc))).map(({ doc, ref }) => (ref ? { ref } : { doc }));
       if (!values || !docs.length) {
@@ -9006,7 +9082,7 @@
         form.append(detection);
         if (inputs.model) {
           const model = inputs.model.parentElement;
-          generation.append(model, model.nextElementSibling);
+          generation.append(model, price);
           form.append(generation);
         }
         if (inputs.once) {
@@ -9019,6 +9095,7 @@
         }
         inputs.which.addEventListener("change", sync);
         inputs.model?.addEventListener("change", sync);
+        inputs.once?.addEventListener("change", sync);
       },
     }).then((values) => answer(values, Boolean(values && values.also)));
     ui.modal.classList.add("modal--tbatch");
@@ -9051,15 +9128,14 @@
     await allowBatchSaves(choice.docs.filter((item) => item.ref).map((item) => item.ref));
     let account = null;
     if (Gen && choice.which !== "plain") {
-      account = accountFor(choice.model);
-      // One Generation may finish every page locally, even without a Google session.
-      if (!(account.service === "gemini" && choice.once) && !Gen.ready(account)) {
+      account = accountFor(choice.model, choice.once);
+      // One Generation may finish every page locally, even without credentials.
+      if (!oneGeneration(account) && !Gen.ready(account)) {
         await generativeSettings();
         // The keys as they're now, the model as chosen
-        account = accountFor(choice.model);
+        account = accountFor(choice.model, choice.once);
         if (!Gen.ready(account)) return;
       }
-      if (account.service === "gemini") account.oneGeneration = choice.once;
       if (!(await agreeToDownload(account))) return;
     }
     // A page of the chapter opened meanwhile is an open page like the others
@@ -9113,7 +9189,16 @@
   // removed and its art drawn, it's saved as a PSD where it is (a picture gets a PSD beside it,
   // which the pager then opens) and closed: one page of the chapter in a tab at a time. A page
   // that can't be saved there stays open, to be saved by hand.
-  const chapterFile = async (ref) => (ref.handle ? ref.handle.getFile() : app.files.get(pageKey(ref)) || ref.file);
+  const chapterFile = async (ref) => {
+    try {
+      const file = ref.handle ? await ref.handle.getFile() : app.files.get(pageKey(ref)) || ref.file;
+      ref.missing = false;
+      return file;
+    } catch (error) {
+      ref.missing = true;
+      throw error;
+    }
+  };
   // A file of the name of a page of the chapter that isn't that page (another chapter's 02.psd):
   // it opens as a document apart, not as the page (setPages)
   const notThePage = async (file, handle) => {
@@ -9184,7 +9269,7 @@
     let handle = null;
     let built = null;
     const going = (async () => {
-      const target = await batchSaveTarget(ref);
+      const target = page.output ? { folder: page.output, dir: [] } : await batchSaveTarget(ref);
       if (!target) return false;
       const place = target.folder || target.handle;
       const ask = Boolean(asked) && !asked.has(place);
@@ -9199,7 +9284,7 @@
         for (const part of target.dir) folder = await folder.getDirectoryHandle(part);
         const name = psdName(doc);
         // A PSD of that name already there is someone's work: never replaced
-        if (await folder.getFileHandle(name).catch(() => null)) return false;
+        if (await folder.getFileHandle(name).catch((error) => { if (error.name !== "NotFoundError") throw error; return null; })) return false;
         handle = await folder.getFileHandle(name, { create: true });
       }
       built = await buildPsd(doc, handle.name);
@@ -9657,7 +9742,7 @@
         frame.className = "text-block";
         frame.dataset.kind = block.type;
         frame.setAttribute("aria-pressed", step.types[block.type]);
-        frame.title = typeLabel(block.type) + " · " + T("Click a block to change its type or remove it.") + " (1–4)";
+        frame.title = typeLabel(block.type) + " · " + (Shell.touch ? T("Modify") : T("Click a block to change its type or remove it.") + " (1–4)");
         frame.dataset.letter = typeLetters[block.type];
         frame.setAttribute("aria-label", frame.title);
         frame.addEventListener("pointerdown", (event) => {
@@ -10025,6 +10110,7 @@
   // and fingers pan.
   let multi = null;
   let penSeen = false;
+  const drawWithFinger = () => window.TypeRTouch?.drawWithFinger?.() ?? !penSeen;
   const DRAWN_TOOLS = new Set(["brush", "eraser", "rectangle", "ellipse", "lasso", "polygon", "quickSelect", "heal", "patch", "gradient", "blur", "sharpen", "smudge", "pen"]);
   const isFinger = (event) => Shell.touch && event.pointerType !== "mouse";
 
@@ -10686,7 +10772,7 @@
   const fingerGesture = (event, base, tool, point) => {
     const doc = app.doc;
     const pan = (extra) => Object.assign(base, { kind: "pan", vx: doc.view.x, vy: doc.view.y }, extra);
-    if (event.pointerType === "touch" && penSeen && DRAWN_TOOLS.has(tool)) return pan();
+    if (event.pointerType === "touch" && !drawWithFinger() && DRAWN_TOOLS.has(tool)) return pan();
     if (tool === "brush" || tool === "eraser" || tool === "historyBrush" || RETOUCH_BRUSHES.has(tool)) return Object.assign(base, { kind: "pendingStroke" });
     if (tool === "text") {
       const hit = textAt(point);
@@ -13132,7 +13218,7 @@
     return next;
   };
   // Layer Style's items, in its dialog's order: the layer's own blending, then the effects
-  const FX_PANES = [["blending", "Blending"], ["stroke", "Stroke"], ["dropShadow", "Drop Shadow"], ["outerGlow", "Outer Glow"], ["innerShadow", "Inner Shadow"], ["innerGlow", "Inner Glow"], ["colorOverlay", "Colour Overlay"], ["gradientOverlay", "Gradient Overlay"]];
+  const FX_PANES = [["blending", "Blending"], ["stroke", "Stroke"], ["dropShadow", "Drop Shadow"], ["outerGlow", "Outer Glow"], ["innerShadow", "Inner Shadow"], ["innerGlow", "Inner Glow"], ["colorOverlay", "Colour Overlay"], ["gradientOverlay", "Gradient Overlay"], ["patternOverlay", "Pattern Overlay"]];
   const fxLabel = (name) => T((FX_PANES.find(([id]) => id === name) || [name, name])[1]);
   // What an effect starts from when it is turned on for a layer that doesn't have it, in Layer
   // Style or with the Character panel's Stroke: Photoshop's own, or those the user kept with
@@ -13167,7 +13253,32 @@
     return list.length ? `linear-gradient(to right, ${list.map((item) => `${item.c} ${Math.round(item.at * 1000) / 10}%`).join(", ")})` : "transparent";
   };
   // What an effect's swatch shows: its colour, or its gradient
+  const patternThumbs = new WeakMap();
+  const patternSwatch = (tile) => {
+    const picture = PS.patternOf(tile);
+    if (!picture) return "transparent";
+    if (patternThumbs.has(picture)) return patternThumbs.get(picture);
+    const { w, h, data } = picture;
+    const source = document.createElement("canvas");
+    source.width = w;
+    source.height = h;
+    const ctx = source.getContext("2d");
+    const pixels = ctx.createImageData(w, h);
+    pixels.data.set(data);
+    ctx.putImageData(pixels, 0, 0);
+    const thumb = document.createElement("canvas");
+    thumb.width = thumb.height = 48;
+    const draw = thumb.getContext("2d");
+    const scale = Math.min(1, 48 / Math.max(w, h));
+    draw.scale(scale, scale);
+    draw.fillStyle = draw.createPattern(source, "repeat");
+    draw.fillRect(0, 0, 48 / scale, 48 / scale);
+    const css = `url("${thumb.toDataURL()}") center`;
+    patternThumbs.set(picture, css);
+    return css;
+  };
   const fxSwatch = (name, fx) => {
+    if (name === "patternOverlay") return patternSwatch(fx.pattern);
     if (name === "gradientOverlay") return gradientCss(fx.stops, fx.reverse);
     const c = fx.color || { r: 0, g: 0, b: 0 };
     return `rgb(${c.r}, ${c.g}, ${c.b})`;
@@ -16139,17 +16250,31 @@
 
   // The folders opened or dropped here: Batch Save finds in them where the open pages are
   const openedFolders = [];
-  const filesOfFolder = async (folder) => {
-    if (!openedFolders.includes(folder)) openedFolders.unshift(folder);
-    openedFolders.length = Math.min(openedFolders.length, 20);
+  // Native getFile copies all the bytes. A chapter only needs names for
+  // ordering and script markers. Read matching open files to compare stamps.
+  const chapterEntries = async (handles) => {
+    const lazy = window.TypeRMobile && handles.filter((handle) => PAGE_FILES.test(handle.name)).length > 1;
     const entries = [];
-    for await (const handle of folder.values()) {
-      if (handle.kind === "file" && OPENABLE.test(handle.name)) entries.push({ file: await handle.getFile(), handle });
+    for (const handle of handles) {
+      const defer = lazy && PAGE_FILES.test(handle.name) && !app.docs.some((doc) => ops.sharedPath(doc.path) === "web-file://" + handle.name);
+      entries.push({ file: defer ? new File([], handle.name) : await handle.getFile(), handle });
     }
     return entries;
   };
+  const filesOfFolder = async (folder, forChapter = false) => {
+    if (!openedFolders.includes(folder)) openedFolders.unshift(folder);
+    openedFolders.length = Math.min(openedFolders.length, 20);
+    const handles = [];
+    for await (const handle of folder.values()) {
+      if (handle.kind === "file" && OPENABLE.test(handle.name)) handles.push(handle);
+    }
+    if (forChapter) return chapterEntries(handles);
+    const entries = [];
+    for (const handle of handles) entries.push({ file: await handle.getFile(), handle });
+    return entries;
+  };
   const openFolderEntries = (entries) => {
-    if (entries.length) openChapter(entries);
+    if (entries.length) return openChapter(entries);
     else toast(T("There is no PSD, TIFF, PNG, JPEG or WebP in this folder."));
   };
   const openFolder = async () => {
@@ -16162,7 +16287,7 @@
       return;
     }
     try {
-      openFolderEntries(await filesOfFolder(await pickIn("showDirectoryPicker", { id: "typer-open-folder", mode: "readwrite" })));
+      await openFolderEntries(await filesOfFolder(await pickIn("showDirectoryPicker", { id: "typer-open-folder", mode: "readwrite" }), true));
     } catch (error) {
       if (error.name !== "AbortError") toast(fill(T("{name} can't be read: {error}"), { name: T("Open a Chapter…"), error: error.message || error }), true);
     }
@@ -16183,9 +16308,7 @@
     }
     try {
       const handles = await pickIn("showOpenFilePicker", { id: "typer-open-pages", multiple: true, types: PAGE_TYPES });
-      const entries = [];
-      for (const handle of handles) entries.push({ file: await handle.getFile(), handle });
-      await openChapter(entries);
+      await openChapter(await chapterEntries(handles));
     } catch (error) {
       if (error.name !== "AbortError") toast(fill(T("{name} can't be read: {error}"), { name: T("Open a Chapter…"), error: error.message || error }), true);
     }
@@ -16959,8 +17082,9 @@
     if (bridge && !chapter && had) bridge.unlinkPages();
     if (window.TypeRTouch) window.TypeRTouch.chapterChanged();
     keepChapter();
+    if (!chapter) return pages[0];
     // Back from last time (restoreChapter): nothing was imported
-    if (!chapter || back) return;
+    if (back) return;
     // Without a keyboard, the pages are in the top bar
     const next = !Shell.touch && windowItem("Next Page").keys;
     const previous = !Shell.touch && windowItem("Previous Page").keys;
@@ -16973,13 +17097,14 @@
     const at = pageOf(app.doc);
     const left = at < 0 ? null : app.doc;
     const page = chapter.pages[target];
+    if (page.missing && window.TypeRMobile) return window.TypeRApp.relinkPage(page);
     paging = true;
     try {
       const open = app.docs.find((doc) => doc.path === pageKey(page));
       if (open) switchDoc(open);
       else {
         // Saved over its file, a page reopens as it is on disk now
-        const file = page.handle ? await page.handle.getFile() : app.files.get(pageKey(page)) || page.file;
+        const file = await chapterFile(page);
         await openFiles([{ file, handle: page.handle }], quiet === true);
       }
       if (pageOf(app.doc) !== target) return;
@@ -17025,7 +17150,7 @@
     clearTimeout(keepingChapter);
     keepingChapter = setTimeout(() => {
       const pages = chapter ? chapter.pages.filter((page) => page.handle && page.handle.kind === "file") : [];
-      folderStore("readwrite", (store) => (pages.length > 1 ? store.put({ pages: pages.map((page) => ({ name: page.file.name, handle: page.handle })) }, "chapter") : store.delete("chapter")))
+      folderStore("readwrite", (store) => (pages.length > 1 ? store.put({ at: chapter.at, output: chapter.output, pages: pages.map((page) => ({ name: page.file.name, handle: page.handle })) }, "chapter") : store.delete("chapter")))
         .catch((error) => console.warn("TypeR web: the chapter can't be kept", error));
     }, 300);
   }
@@ -17037,6 +17162,24 @@
     const kept = await keptChapter;
     if (!kept || !Array.isArray(kept.pages)) return;
     const entries = [];
+    // Keep unavailable files in their original slots. Reading a native handle
+    // materialises the entire PSD, so defer it until a page is actually used.
+    if (window.TypeRMobile && !chapter && kept.pages.length > 1) {
+      const pages = kept.pages.map(({ name, handle }) => ({ file: new File([], name), handle }));
+      for (const page of pages) {
+        const open = app.docs.find((doc) => doc.path === pageKey(page));
+        if (open && !(await open.handle?.isSameEntry?.(page.handle).catch(() => false))) ops.setAside(open);
+        if (chapter) return;
+      }
+      chapter = { pages, at: Math.max(0, Math.min(kept.at || 0, pages.length - 1)), output: kept.output };
+      if (pageOf(app.doc) >= 0) chapter.at = pageOf(app.doc);
+      pageInFront = app.doc;
+      renderStatus();
+      renderMenusState();
+      window.TypeRTouch?.chapterChanged();
+      if (!app.doc) await goToPage(chapter.at);
+      return;
+    }
     for (const { handle } of kept.pages) {
       if (chapter) return;
       try {
@@ -17078,7 +17221,12 @@
       await openFiles(entries);
       return;
     }
-    setPages(entries.filter(isPage));
+    const single = setPages(entries.filter(isPage));
+    // A picture and its PSD can collapse into a single page.
+    if (single) {
+      if (single.handle) single.file = await single.handle.getFile();
+      return openFiles([single, ...entries.filter((item) => !isPage(item))]);
+    }
     // The script says where the work was left, and TypeR opens that page once it has the
     // pages: the first page, opened meanwhile, doesn't take the script back to its start
     scriptLeads = true;
@@ -17662,7 +17810,9 @@
         console.warn("TypeR web: sharing refused", error);
       }
     }
-    entries.forEach(({ blob, name }) => download(blob, name));
+    if (window.TypeRMobile) {
+      for (const { blob, name } of entries) await window.TypeRMobile.saveBlob(blob, name);
+    } else entries.forEach(({ blob, name }) => download(blob, name));
   };
 
   // A PSB stays a PSB, and a page too large for a PSD can only be one
@@ -17926,6 +18076,7 @@
     const left = pageInFront;
     pageInFront = doc || null;
     if (!left || !doc || left === doc || pageOf(left) < 0 || pageOf(doc) < 0) return;
+    if (Shell.touch && app.docs.includes(left)) window.TypeRTouch?.leaving(left, chapter.pages[pageOf(left)]);
     if (!app.docs.includes(left) || !PS.isDirty(left) || savingDocs.has(left)) return;
     if (!Shell.touch) {
       if (left.idml || left.home) return;
@@ -17943,11 +18094,24 @@
       });
       return;
     }
-    if (!left.handle || !/\.ps[db]$/i.test(left.name)) return;
+    const page = chapter.pages[pageOf(left)];
+    if (!/\.ps[db]$/i.test(left.name)) {
+      if (!chapter.output || !/\.(png|jpe?g|webp|tiff?)$/i.test(left.name)) return;
+      saveBatchPage({ doc: left, ref: page, output: chapter.output }).then((saved) => {
+        if (!saved || !chapter?.pages.includes(page)) return;
+        page.saved = true;
+        linkPages();
+        if (app.doc !== left && app.docs.includes(left) && !PS.isDirty(left)) ops.closeDoc(left);
+      }).catch((error) => toast(fill(T("Could not save: {error}"), { error: whyNot(error) }), true));
+      return;
+    }
+    if (!left.handle) return;
     save(left).then((saved) => {
+      if (!chapter?.pages.includes(page)) return;
       const at = pageOf(left);
       if (!saved || app.doc === left || at < 0 || !app.docs.includes(left) || PS.isDirty(left)) return;
       chapter.pages[at].handle = left.handle;
+      chapter.pages[at].saved = true;
       ops.closeDoc(left);
     });
   };
@@ -18049,7 +18213,7 @@
         // None of its pages in a tab: the one last worked on says what its pages are like
         if (!pages.length) pages = [await openPage(chapter.pages[Math.max(0, Math.min(chapter.at, chapter.pages.length - 1))])];
       }
-      chosen = !how.whole && pages.length === 1 && pages[0] === app.doc ? activeTexts() : [];
+      chosen = !how.page && !how.whole && pages.length === 1 && pages[0] === app.doc ? activeTexts() : [];
       const front = pages.includes(app.doc) ? app.doc : pages[0];
       const alike = (one) => one.resolution === front.resolution && Math.abs(one.width - front.width) <= front.width * 0.15;
       const inChapter = Boolean(chapter) && pages.some((doc) => pageOf(doc) >= 0);
@@ -18078,7 +18242,7 @@
         working(T("Harmonizing the text sizes…"));
         await nextPaint();
       }
-      told = await Harmonize.run(docs, Object.assign({ pages, only: chosen.length > 1 ? { doc: front, ids: chosen.map((layer) => layer.id) } : null, context: closed.map((one) => one.digest) }, asked));
+      told = await Harmonize.run(docs, Object.assign({ pages, only: chosen.length > (how.selection ? 0 : 1) ? { doc: front, ids: chosen.map((layer) => layer.id) } : null, context: closed.map((one) => one.digest) }, asked));
       // A page opened for nothing goes back where it was
       opened.forEach((doc) => {
         if (!told.docs.includes(doc) && app.docs.includes(doc) && app.doc !== doc && !PS.isDirty(doc)) ops.closeDoc(doc);
@@ -18310,6 +18474,93 @@
   };
 
   // The whole chapter, one image per open page
+  // On touch, scope is explicit. Never open a tab or move the script to encode a closed page.
+  const exportTouchPages = async (type, scope) => {
+    if (!ui.editor.hidden) endEdit();
+    const items = scope === "chapter" ? openForBatch().filter((item) => item.page)
+      : app.docs.map((doc) => ({ doc, name: doc.name }));
+    if (!items.length) return;
+    const ext = IMAGE_EXTENSIONS[type];
+    const used = new Set();
+    for (const item of items) {
+      const base = item.name.replace(/\.[^.]+$/, "");
+      item.output = base + ext;
+      for (let n = 2; used.has(item.output.toLowerCase()); n++) item.output = base + " (" + n + ")" + ext;
+      used.add(item.output.toLowerCase());
+    }
+    const quality = await askQuality(type, T("Export"));
+    if (quality == null) return;
+    let folder;
+    try {
+      if (window.showDirectoryPicker) folder = await pickIn("showDirectoryPicker", { id: "typer-export-pages", mode: "readwrite" });
+      const existing = new Set();
+      if (folder) for await (const name of folder.keys()) existing.add(name.toLowerCase());
+      const collisions = items.filter((item) => existing.has(item.output.toLowerCase()));
+      const details = document.createElement("div");
+      details.className = "texport-plan";
+      details.textContent = [folder?.name, fill(T("All {count} pages"), { count: items.length }),
+        ...(collisions.length ? [T("Replace"), ...collisions.map((item) => item.output)] : [])].filter(Boolean).join("\n");
+      if (!(await dialog({ title: T("Export"), body: details, ok: T(collisions.length ? "Replace" : "Export") }))) return;
+      const progress = document.createElement("dialog");
+      progress.className = "modal texport-progress";
+      const label = document.createElement("p");
+      label.role = "status";
+      const stop = document.createElement("button");
+      stop.className = "btn";
+      stop.textContent = T("Cancel");
+      let cancelled = false;
+      stop.onclick = () => { cancelled = true; stop.disabled = true; };
+      progress.oncancel = (event) => { event.preventDefault(); stop.click(); };
+      progress.append(label, stop);
+      let pending = items, saved = 0;
+      while (pending.length) {
+        const failed = [];
+        const entries = [];
+        document.body.append(progress);
+        progress.showModal();
+        try {
+          for (const [index, item] of pending.entries()) {
+            if (cancelled) break;
+            label.textContent = fill(T("Saving {current}/{total}: {name}…"), { current: index + 1, total: pending.length, name: item.output });
+            await nextPaint();
+            let detached;
+            try {
+              const live = app.docs.includes(item.doc) ? item.doc : item.page && app.docs.find((doc) => doc.path === pageKey(item.page));
+              if (!live && !item.page) throw new Error(item.name);
+              if (!live) detached = await ops.readDetached(await chapterFile(item.page), item.name);
+              const blob = await imageBlob(live || detached, type, quality);
+              if (cancelled) break;
+              if (folder) {
+                const handle = await folder.getFileHandle(item.output, { create: true });
+                await writeTo(handle, blob);
+                saved++;
+              } else entries.push({ blob, name: item.output });
+            } catch (error) {
+              if (error.name === "AbortError") { cancelled = true; break; }
+              failed.push({ item, error });
+            } finally {
+              if (detached) ops.dropDetached(detached);
+            }
+          }
+        } finally {
+          progress.close();
+          progress.remove();
+        }
+        if (!cancelled && entries.length) {
+          await shareOrDownload(entries);
+          saved += entries.length;
+        }
+        if (cancelled || !failed.length) break;
+        details.textContent = failed.map(({ item, error }) => item.output + " · " + whyNot(error)).join("\n");
+        if (!(await dialog({ title: fill(T("Saved {count} of {total} pages."), { count: saved, total: items.length }), body: details, ok: T("Try again") }))) break;
+        pending = failed.map(({ item }) => item);
+      }
+      toast(fill(T(folder || saved !== items.length ? "Saved {count} of {total} pages." : "{count} pages exported."), { count: saved, total: items.length }));
+    } catch (error) {
+      if (error.name !== "AbortError") toast(fill(T("Could not save: {error}"), { error: whyNot(error) }), true);
+    }
+  };
+
   const exportAllPages = async (type) => {
     if (!ui.editor.hidden) endEdit();
     if (type === "image/webp" && !canWriteWebp) {
@@ -21917,6 +22168,7 @@
       FX_ITEMS.forEach(([name]) => {
         if (name === "blending") return;
         const fx = JSON.parse(JSON.stringify(shownOf(name)));
+        if (name === "patternOverlay") fx.pattern = PS.embedPattern(fx.pattern);
         delete fx.enabled;
         next[name] = fx;
       });
@@ -21950,7 +22202,7 @@
       pick.type = "button";
       pick.setAttribute("role", "tab");
       const glyph = make("span", "fxdlg__glyph", pick);
-      if (name === "colorOverlay" || name === "gradientOverlay") make("i", "fxdlg__swatch", glyph);
+      if (name === "colorOverlay" || name === "gradientOverlay" || name === "patternOverlay") make("i", "fxdlg__swatch", glyph);
       else glyph.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${FX_GLYPHS[name]}</svg>`;
       make("span", "fxdlg__name", pick, fxLabel(name));
       pick.addEventListener("click", () => choose(name));
@@ -21996,12 +22248,12 @@
       parent.appendChild(line);
       return line;
     };
-    const slider = (parent, label, given, [min, max, end, unit], apply) => {
+    const slider = (parent, label, given, [min, max, end, unit, start = min], apply) => {
       const value = Number(given) || 0;
       const key = {};
       const range = make("input");
       range.type = "range";
-      range.min = String(min);
+      range.min = String(start);
       range.max = String(end);
       range.step = "1";
       range.value = String(Math.min(value, end));
@@ -22449,10 +22701,87 @@
       return { styles };
     };
 
+    const tiles = new Map(PS.patternPresets.map((tile) => [tile.id, tile]));
+    for (const tile of doc.psd?.source?.patterns || []) {
+      if (!tiles.has(tile.id)) tiles.set(tile.id, { id: tile.id, name: tile.name });
+    }
+    for (const layer of doc.state.layers) {
+      const tile = layer.effects?.patternOverlay?.pattern;
+      if (tile) tiles.set(tile.id, tile);
+    }
+    const patternRows = (fx) => {
+      const name = "patternOverlay";
+      const strip = make("div", "fxdlg__patterns", fields);
+      tiles.set(fx.pattern.id, fx.pattern);
+      const select = (tile) => {
+        setFx(name, { pattern: tile });
+        for (const button of strip.querySelectorAll("[data-tile]")) button.setAttribute("aria-pressed", String(button.dataset.tile === tile.id));
+      };
+      for (const tile of tiles.values()) {
+        const button = make("button", "fxdlg__tile", strip);
+        button.type = "button";
+        button.dataset.tile = tile.id;
+        button.title = tile.name || tile.id;
+        button.setAttribute("aria-label", button.title);
+        button.setAttribute("aria-pressed", String(tile.id === fx.pattern.id));
+        button.style.background = patternSwatch(tile);
+        button.addEventListener("click", () => select(tile));
+      }
+      const add = make("button", "fxdlg__add", strip, T("Import…"));
+      add.type = "button";
+      const file = make("input", "", strip);
+      file.type = "file";
+      file.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp";
+      file.hidden = true;
+      add.addEventListener("click", () => file.click());
+      file.addEventListener("change", async () => {
+        const image = file.files[0];
+        if (!image) return;
+        file.value = "";
+        let bitmap;
+        try {
+          bitmap = await createImageBitmap(image);
+          if (!strip.isConnected || app.doc !== doc) return;
+          const { width: w, height: h } = bitmap;
+          if (w * h > 2048 * 2048 || Math.max(w, h) > 16384) return toast(T("This area is too large for a pattern."));
+          const canvas = make("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0);
+          const tile = PS.embedPattern({ id: crypto.randomUUID(), name: image.name }, { w, h, data: ctx.getImageData(0, 0, w, h).data });
+          select(tile);
+          buildPane();
+        } catch (error) {
+          toast(fill(T("{name} can't be read: {error}"), { name: image.name, error: error.message }));
+        } finally {
+          bitmap?.close();
+        }
+      });
+      blendRow(fields, fx.blend, (blend) => setFx(name, { blend }), effectBlendPreview(name));
+      slider(fields, T("Opacity"), fx.opacity, [0, 100, 100, "%"], (opacity) => setFx(name, { opacity }));
+      slider(fields, T("Scale"), fx.scale, [1, 1000, 500, "%"], (scale) => setFx(name, { scale }));
+      angleRow(fields, fx.angle, (angle) => setFx(name, { angle }));
+      switchRow(fields, T("Link with Layer"), fx.align !== false, (align) => setFx(name, { align }));
+      for (const axis of ["x", "y"]) {
+        slider(fields, T("Offset") + " " + axis.toUpperCase(), fx.phase?.[axis] || 0, [-32768, 32767, 100, "px", -100], (value) =>
+          setFx(name, (own) => ({ phase: { ...own.phase, [axis]: value } })));
+      }
+      const reset = make("button", "fxdlg__add", fields, T("Snap to Origin"));
+      reset.type = "button";
+      reset.addEventListener("click", () => {
+        flush();
+        setFx(name, { phase: { x: 0, y: 0 } });
+        buildPane();
+      });
+      hint(fields, T("Drag on the page to move the pattern."));
+    };
+
     const buildPane = () => {
       if (blendMenu && blendMenu.own) closeBlendMenu();
       flush();
       pane.textContent = "";
+      dlg.classList.toggle("is-pattern", current === "patternOverlay");
       pickTarget = null;
       const top = make("div", "fxdlg__top", pane);
       make("h3", "fxdlg__heading", top, fxLabel(current));
@@ -22583,6 +22912,8 @@
             buildPane();
           });
         }
+      } else if (name === "patternOverlay") {
+        patternRows(shownOf(name));
       } else if (name === "gradientOverlay") {
         const fx = shownOf(name);
         gradientRows(fx, (patch) => setFx(name, patch), fxLabel(name));
@@ -22725,20 +23056,28 @@
     dlg.addEventListener("pointerdown", (event) => {
       if (event.target !== dlg || event.button !== 0 || !onPage(event)) return;
       event.preventDefault();
-      if (!pickTarget) return;
+      const pattern = current === "patternOverlay";
+      if (!pattern && !pickTarget) return;
       if (blendMenu && blendMenu.own) closeBlendMenu();
       dlg.setPointerCapture(event.pointerId);
-      const move = (e) => soon("pick", () => pickAt(e));
+      const [x, y] = pattern ? toDoc(event) : [];
+      const phase = pattern && shownOf(current).phase;
+      const move = (e) => soon("pick", () => {
+        if (!pattern) return pickAt(e);
+        const [u, v] = toDoc(e);
+        setFx("patternOverlay", { phase: { x: Math.round(u - x + (phase?.x || 0)), y: Math.round(v - y + (phase?.y || 0)) } });
+      });
       const stop = () => {
         dlg.removeEventListener("pointermove", move);
         dlg.removeEventListener("pointerup", stop);
         dlg.removeEventListener("pointercancel", stop);
         flush();
+        if (pattern) buildPane();
       };
       dlg.addEventListener("pointermove", move);
       dlg.addEventListener("pointerup", stop);
       dlg.addEventListener("pointercancel", stop);
-      pickAt(event);
+      if (!pattern) pickAt(event);
     });
     dlg.addEventListener("pointermove", (event) => {
       if (event.target === dlg) dlg.classList.toggle("is-over-page", onPage(event));
@@ -23050,7 +23389,7 @@
   // panel). On a layer that can't take a style, each says why when picked.
   const LAYER_STYLE_ITEMS = [
     { label: "Blending Options…", enabled: hasLayer, action: () => styleFrom("blending") },
-    ...[["stroke", "Stroke…"], ["innerShadow", "Inner Shadow…"], ["innerGlow", "Inner Glow…"], ["colorOverlay", "Colour Overlay…"], ["gradientOverlay", "Gradient Overlay…"], ["outerGlow", "Outer Glow…"], ["dropShadow", "Drop Shadow…"]].map(([name, label]) => ({ label, enabled: hasLayer, action: () => styleFrom(name) })),
+    ...[["stroke", "Stroke…"], ["innerShadow", "Inner Shadow…"], ["innerGlow", "Inner Glow…"], ["colorOverlay", "Colour Overlay…"], ["gradientOverlay", "Gradient Overlay…"], ["patternOverlay", "Pattern Overlay…", "Alt+Shift+P"], ["outerGlow", "Outer Glow…"], ["dropShadow", "Drop Shadow…"]].map(([name, label, keys]) => ({ label, keys, enabled: hasLayer, action: () => styleFrom(name) })),
     null,
     { label: "Copy Layer Style", enabled: hasLayer, action: () => { if (ops.copyLayerStyle()) toast(T("Copied.")); } },
     { label: "Paste Layer Style", enabled: () => hasLayer() && Boolean(app.styleClipboard), action: () => {
@@ -23120,7 +23459,7 @@
       { label: "Fill with Background Colour", keys: "Cmd+Backspace", enabled: () => hasSelection() || Boolean(maskPainting()) || fillsTexts(), action: () => fillSelectionCheck(toRgb(app.bg)) },
       { label: "Content-Aware Fill…", keys: "Shift+Backspace", enabled: hasSelection, action: contentAwareFill },
       { label: "Generative Fill…", enabled: () => Boolean(Gen) && hasSelection(), action: openGenerative },
-      ...(Gen?.SERVICES.gemini ? [{ label: "One Generation", keys: "Alt+Shift+G", enabled: () => genAccount().service === "gemini", check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
+      ...(Gen ? [{ label: "One Generation", keys: "Alt+Shift+G", enabled: () => Gen.supportsOneGeneration(genAccount()), check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
       ...(TextMask ? [{ label: "Remove Text on Several Pages…", enabled: hasDoc, action: startTextBatch }] : []),
       { label: "Clear", keys: "Backspace", enabled: () => hasSelection() || hasLayer(), action: () => clearOrDelete() },
       // What the Pen's path becomes (pen.js): also in the Pen's options bar, and on a right click
@@ -25564,6 +25903,10 @@
       } else viewChanged();
       scriptToPage();
       savePageLeft(detail);
+      if (Shell.touch && pageOf(detail) >= 0) {
+        chapter.at = pageOf(detail);
+        keepChapter();
+      }
       showSelection(detail ? detail.state.selection : null);
       schedule(true);
       refreshedFor = detail ? detail.state : NO_STATE;
@@ -26339,13 +26682,39 @@
     setPages,
     linkPages,
     pagesComing: () => pagesComing,
+    nativePage: (path) => window.TypeRMobile && chapter?.pages.find((page) => pageKey(page) === path),
+    chapterFile,
+    relinkPage: async (page) => {
+      try {
+        const [handle] = await pickIn("showOpenFilePicker", { id: "typer-open-pages", multiple: false });
+        if (handle.name !== page.file.name) return toast(T("Open a file") + " · " + page.file.name, true);
+        page.file = await handle.getFile();
+        page.handle = handle;
+        page.missing = false;
+        keepChapter();
+        if (chapter) await goToPage(chapter.pages.indexOf(page));
+      } catch (error) {
+        if (error.name !== "AbortError") toast(whyNot(error), true);
+      }
+    },
     openChapter,
     openPages,
     goToPage,
     stepPage,
     // The chapter's pages for the touch interface: where the page in front is (-1: elsewhere),
     // and each page's name and open document, if it is open
-    chapter: () => (chapter ? { at: pageOf(app.doc), last: chapter.at, pages: chapter.pages.map((page) => ({ name: page.file.name, doc: app.docs.find((doc) => doc.path === pageKey(page)) || null })) } : null),
+    chooseChapterOutput: async () => {
+      const book = chapter;
+      if (!book) return;
+      try {
+        book.output = book.output ? null : await pickIn("showDirectoryPicker", { id: "typer-psd", mode: "readwrite" });
+        keepChapter();
+      } catch (error) {
+        if (error.name !== "AbortError") toast(whyNot(error), true);
+      }
+    },
+    saving: (doc) => savingDocs.has(doc),
+    chapter: () => (chapter ? { output: chapter.output?.name, at: pageOf(app.doc), last: chapter.at, pages: chapter.pages.map((page) => ({ name: page.file.name, ref: page, doc: app.docs.find((doc) => doc.path === pageKey(page)) || null })) } : null),
     importKits,
     importScript,
     manageFonts,
@@ -26354,8 +26723,35 @@
     saveAs,
     exportImage,
     exportAllPages,
+    exportTouchPages,
+    touchDetection: TextMask && {
+      title: detectionTitle, detect: detectOrCancel, options: detectionOptions,
+      running: () => textFind.running, selected: textSelection, remove: removeText,
+      filters: () => textStep() && typeChecks(textStep()),
+    },
     canWriteWebp,
     batchSave,
+    // Use the same commands as the menus, including Studio's own floating
+    // Line Breaks panel and the full Batch Save dialog.
+    panelQuickAction(id) {
+      if (id === "batch") return batchSave();
+      if (!app.doc) return { error: "doc" };
+      if (editing) endEdit();
+      if (id === "white" || id === "black") return ops.cleanSelectedArea(id === "white" ? 255 : 0);
+      if (id === "chapter") return harmonizeTexts(null, { whole: true });
+      if (id === "page") return harmonizeTexts([app.doc], { page: true });
+      const texts = activeTexts();
+      if (!texts.length) return { error: "layer" };
+      if (id === "selection") return harmonizeTexts([app.doc], { selection: true });
+      if (id === "breaks") {
+        if (!window.TypeRBreaks.open) window.TypeRBreaks.toggle();
+        return;
+      }
+      if (id === "words" || id === "letters") {
+        const ids = ops.splitTextApart(texts.map((layer) => layer.id), id);
+        return Array.isArray(ids) ? { count: ids.length } : { error: "split" };
+      }
+    },
     startTextBatch,
     openInPhotoshop,
     closeDoc,
