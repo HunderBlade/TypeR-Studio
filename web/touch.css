@@ -252,8 +252,20 @@ html.touch .tools__range input { flex: 1; min-width: 0; }
 html.touch .layers__tools { padding: 6px 8px; gap: 8px; }
 html.touch .layers__tools input { width: 62px; }
 html.touch .layer { height: 52px; gap: 8px; padding-right: 10px; font-size: 15px; }
-html.touch .layer__eye { width: 46px; }
+html.touch .layer__eye { position: relative; width: 46px; }
 html.touch .layer__eye svg { width: 22px; height: 22px; }
+/* No hover on a touch screen: keep a crossed-out eye to show where to tap. */
+html.touch .layer__eye[aria-pressed="false"] svg { opacity: 0.6; }
+html.touch .layer__eye[aria-pressed="false"]::after {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
 html.touch .layer__twist { width: 32px; height: 100%; font-size: 16px; }
 html.touch .layer__thumb { width: 38px; height: 38px; }
 html.touch .layer__thumb--text { font-size: 20px; }
