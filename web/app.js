@@ -12227,8 +12227,11 @@
     const doc = app.doc;
     const layer = doc.state.layers.find((item) => item.id === editing.id);
     if (!layer) return;
-    // The box reads the way the text does: the arrows then go where the letters show
-    ui.editor.dir = PS.textDirectionOf(layer.params.layerText);
+    // A PSD can store a Persian or Arabic paragraph as left-to-right. Let the
+    // textarea follow the letters for arrow keys without changing the saved layout.
+    const lt = layer.params.layerText;
+    const direction = PS.textDirectionOf(lt);
+    ui.editor.dir = direction === "ltr" && !PS.verticalOf(lt) && PS.hasRightToLeft(lt.textKey) ? "auto" : direction;
     const z = view().zoom;
     const laid = PS.layoutLayer(layer, doc);
     // A vertical text: the box and the frame its lines were set in, before their quarter turn
@@ -12654,9 +12657,15 @@
     const lines = typedLines();
     if (!lines.length) return false;
     const { selectionStart, selectionEnd, selectionDirection, value } = ui.editor;
-    const backward = key === before || key === "Home" || key === previous;
     const anchor = selectionDirection === "backward" ? selectionEnd : selectionStart;
     let focus = selectionDirection === "backward" ? selectionStart : selectionEnd;
+    // Cmd+Left/Right goes to a visual edge. Home and End remain logical.
+    let backward = key === before || key === "Home" || key === previous;
+    if (toEdge && !down && event.metaKey) {
+      const line = lines[lineOfIndex(lines, focus)];
+      const dir = ui.editor.dir === "auto" ? PS.textDirectionOf({ textKey: value.slice(line.start, line.end) }) : ui.editor.dir;
+      if (dir === "rtl") backward = !backward;
+    }
     const collapsing = !event.shiftKey && selectionStart !== selectionEnd;
     if (collapsing) focus = backward ? selectionStart : selectionEnd;
     const at = lineOfIndex(lines, focus);
