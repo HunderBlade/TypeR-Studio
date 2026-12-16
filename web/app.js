@@ -17047,7 +17047,10 @@
     return { pane, save: () => (panelBridge() ? setTheme(chosen) : null) };
   };
 
+  // An explicit choice, including unlinking the script, wins over a pending restore.
+  let chapterChosen = false;
   const setPages = (entries, fromPanel, back, switching = false) => {
+    if (!back || switching) chapterChosen = true;
     const pages = Array.from(entries || [])
       .map((entry) => ({ file: entry.file || entry, handle: entry.handle || null }))
       .filter((page) => PAGE_FILES.test(page.file.name))
@@ -17242,7 +17245,7 @@
   };
   const restoreChapter = async () => {
     const kept = await keptChapter;
-    if (!kept || !Array.isArray(kept.pages)) return;
+    if (chapterChosen || !kept || !Array.isArray(kept.pages)) return;
     const entries = [];
     // Keep unavailable files in their original slots. Reading a native handle
     // materialises the entire PSD, so defer it until a page is actually used.
@@ -17250,8 +17253,9 @@
       const pages = kept.pages.map(({ name, handle }) => ({ file: new File([], name), handle }));
       for (const page of pages) {
         const open = app.docs.find((doc) => doc.path === pageKey(page));
-        if (open && !(await open.handle?.isSameEntry?.(page.handle).catch(() => false))) ops.setAside(open);
-        if (chapter) return;
+        const same = open && await open.handle?.isSameEntry?.(page.handle).catch(() => false);
+        if (chapterChosen || chapter) return;
+        if (open && !same) ops.setAside(open);
       }
       chapter = { pages, at: Math.max(0, Math.min(kept.at || 0, pages.length - 1)), output: kept.output };
       if (pageOf(app.doc) >= 0) chapter.at = pageOf(app.doc);
@@ -17263,7 +17267,7 @@
       return;
     }
     for (const { handle } of kept.pages) {
-      if (chapter) return;
+      if (chapterChosen || chapter) return;
       try {
         // Never asked for here: a browser only asks at a click. A page moved or deleted since
         // is left out, the others still make the chapter.
@@ -17273,7 +17277,7 @@
         console.warn("TypeR web: a page of the chapter is gone", error);
       }
     }
-    if (chapter) return;
+    if (chapterChosen || chapter) return;
     setPages(entries, false, true);
     if (chapter && pageOf(app.doc) >= 0) chapter.at = pageOf(app.doc);
   };
@@ -26771,7 +26775,6 @@
     workFolderOpen: () => workFolderOpen,
     chapterPage: (path) => chapter?.pages.find((page) => pageKey(page) === path),
     pagesComing: () => pagesComing,
-    nativePage: (path) => window.TypeRMobile && chapter?.pages.find((page) => pageKey(page) === path),
     chapterFile,
     relinkPage: async (page) => {
       try {

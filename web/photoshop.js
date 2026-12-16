@@ -20018,6 +20018,20 @@
     stroke: layer.stroke || { enabled: false, size: 0, opacity: 100, position: "outer", color: { r: 255, g: 255, b: 255 } },
   });
 
+  // The panel keeps the File it imported, which can go stale on the first
+  // save. Use the chapter's live document or read its current file instead.
+  const scanSource = async (path) => {
+    const page = window.TypeRApp?.chapterPage?.(path);
+    if (page?.handle) {
+      const open = app.docs.find((doc) => doc.path === path);
+      if (open) return { open };
+      return { file: await window.TypeRApp.chapterFile(page).catch(() => null) };
+    }
+    const file = app.files.get(path);
+    const open = file && app.docs.find((doc) => doc.path === path && doc.stamp === fileStamp(file));
+    return { file, open };
+  };
+
   const host = {
     nativeAlert(data) {
       emit("alert", data);
@@ -20165,10 +20179,8 @@
           fromDoc(app.doc);
         } else {
           if (!/\.ps[db]$/i.test(raw)) return JSON.stringify({ error: "badPath" });
-          const page = window.TypeRApp?.nativePage?.(raw);
-          const file = page?.handle ? await window.TypeRApp.chapterFile(page).catch(() => null) : app.files.get(raw);
-          if (!file) return JSON.stringify({ error: "notFound" });
-          const open = app.docs.find((doc) => doc.path === raw && doc.stamp === fileStamp(file));
+          const { open, file } = await scanSource(raw);
+          if (!open && !file) return JSON.stringify({ error: "notFound" });
           if (open) fromDoc(open);
           else ({ resolution, layers } = await window.TypeRPSD.readText(await file.arrayBuffer()));
         }
@@ -20546,10 +20558,8 @@
     },
     // A document already open is read as it is now, unsaved work included, as in Photoshop
     async scanPsdFonts(path) {
-      const page = window.TypeRApp?.chapterPage?.(path);
-      const file = page?.handle ? await window.TypeRApp.chapterFile(page).catch(() => null) : app.files.get(path);
-      if (!file) return JSON.stringify({ error: "notFound", file: path });
-      const open = app.docs.find((doc) => doc.path === path && doc.stamp === fileStamp(file));
+      const { open, file } = await scanSource(path);
+      if (!open && !file) return JSON.stringify({ error: "notFound", file: path });
       try {
         const { resolution, layers } = open
           ? { resolution: open.resolution, layers: open.state.layers.filter((layer) => layer.kind === "text") }
