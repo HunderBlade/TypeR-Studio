@@ -17,3 +17,12 @@ namespace_id = "1002"
   [ratelimits.simple]
   limit = 10
   period = 60
+
+# Separate from Studio's daily open count, including on shared connections.
+[[ratelimits]]
+name = "PROMO_LIMIT"
+namespace_id = "1003"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60

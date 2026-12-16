@@ -16,3 +16,14 @@ CREATE TABLE IF NOT EXISTS opens (
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS opens_id ON opens (id, day);
+
+-- One initial display and at most one reminder per campaign key.
+CREATE TABLE IF NOT EXISTS studio_promo (
+  campaign INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  round INTEGER NOT NULL CHECK (round IN (1, 2)),
+  variant TEXT NOT NULL CHECK (variant IN ('B', 'D')),
+  action TEXT NOT NULL CHECK (action IN ('view', 'download', 'try', 'later', 'close')),
+  day TEXT NOT NULL DEFAULT (date('now')),
+  PRIMARY KEY (campaign, token, round)
+) WITHOUT ROWID;

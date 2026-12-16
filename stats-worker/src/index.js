@@ -7,6 +7,8 @@
 // Deploy: npx wrangler deploy (in this folder). The table: npx wrangler d1 execute typer-stats
 // --remote --file schema.sql. Reading the numbers: queries.sql.
 
+import { recordPromo } from "./promo.js";
+
 const ORIGINS = new Set(["https://typer.hayasaku.fr", "typer://app"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,6 +59,7 @@ const errorsOf = (value) => {
 
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === "/studio-promo") return recordPromo(request, env);
     const origin = request.headers.get("Origin") || "";
     if (!ORIGINS.has(origin)) return reply(403);
     if (request.method === "OPTIONS") return reply(204, origin);
