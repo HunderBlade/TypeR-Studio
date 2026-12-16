@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "클립보드에 이미지가 없습니다.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "핸들: 텍스트 상자 · Cmd + 핸들: 크기 · 바깥: 회전 · Esc / Cmd+Enter: 완료.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "핸들: 크기 조절 · 바깥: 회전 · Shift: 자유 / 15° · Alt: 중심 기준 · Cmd + 핸들: 기울이기 / 원근 · Enter: 적용 · Esc: 취소.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "변: 텍스트 상자 크기 조절 · Shift + 변: 텍스트 늘이기 · 모서리: 확대/축소",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "드래그: 이동 · 화살표: 1 px (Shift: 10 px) · 모서리: 크기 · Cmd + 모서리: 원근 · 더블클릭: 편집.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "드래그: 선택 · Shift: 정사각형 · Alt: 중심에서 · Space: 이동 · 먼저 Shift/Alt: 추가/빼기.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "드래그: 선택 · Shift: 정원 · Alt: 중심에서 · Space: 이동 · 먼저 Shift/Alt: 추가/빼기.",

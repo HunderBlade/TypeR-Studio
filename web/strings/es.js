@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "No hay ninguna imagen en el portapapeles.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Tiradores: cuadro de texto · Cmd + tirador: tamaño · Fuera: girar · Esc / Cmd+Intro: terminar.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Tirador: escalar · Fuera: girar · Mayús: libre / 15° · Alt: desde el centro · Cmd + tirador: sesgar / perspectiva · Intro: aplicar · Esc: cancelar.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Lados: ajustar cuadro de texto · Mayús + lado: estirar texto · Esquinas: escalar",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Arrastrar: mover · Flechas: 1 px (Mayús: 10 px) · Esquinas: tamaño · Cmd + esquina: perspectiva · Doble clic: editar.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Arrastrar: seleccionar · Mayús: cuadrado · Alt: desde el centro · Espacio: mover · Mayús/Alt antes: añadir/restar.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Arrastrar: seleccionar · Mayús: círculo · Alt: desde el centro · Espacio: mover · Mayús/Alt antes: añadir/restar.",

@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "Panoda resim yok.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Tutamaçlar: metin kutusu · Cmd + tutamaç: boyut · Dışı: döndür · Esc / Cmd+Enter: bitti.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Tutamaç: ölçekle · Dışı: döndür · Shift: serbest / 15° · Alt: merkezden · Cmd + tutamaç: eğ / perspektif · Enter: uygula · Esc: iptal.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Kenarlar: metin kutusunu boyutlandır · Shift + kenar: metni esnet · Köşeler: ölçekle",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Sürükle: taşı · Oklar: 1 px (Shift: 10 px) · Köşeler: boyut · Cmd + köşe: perspektif · Çift tıkla: düzenle.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Sürükle: seç · Shift: kare · Alt: merkezden · Boşluk: taşı · Önce Shift/Alt: ekle/çıkar.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Sürükle: seç · Shift: daire · Alt: merkezden · Boşluk: taşı · Önce Shift/Alt: ekle/çıkar.",

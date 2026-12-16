@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "Non c’è nessuna immagine negli appunti.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Maniglie: riquadro di testo · Cmd + maniglia: dimensione · Fuori: ruota · Esc / Cmd+Invio: fine.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Maniglia: scala · Fuori: ruota · Maiusc: libero / 15° · Alt: dal centro · Cmd + maniglia: inclina / prospettiva · Invio: applica · Esc: annulla.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Lati: ridimensiona riquadro di testo · Maiusc + lato: allunga testo · Angoli: scala",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Trascina: sposta · Frecce: 1 px (Maiusc: 10 px) · Angoli: dimensione · Cmd + angolo: prospettiva · Doppio clic: modifica.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Trascina: seleziona · Maiusc: quadrato · Alt: dal centro · Spazio: sposta · Maiusc/Alt prima: aggiungi/sottrai.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Trascina: seleziona · Maiusc: cerchio · Alt: dal centro · Spazio: sposta · Maiusc/Alt prima: aggiungi/sottrai.",

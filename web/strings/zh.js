@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "剪贴板中没有图片。",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "手柄：文本框 · Cmd + 手柄：字号 · 外侧：旋转 · Esc / Cmd+Enter：完成。",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "手柄：缩放 · 外侧：旋转 · Shift：自由 / 15° · Alt：从中心 · Cmd + 手柄：斜切 / 透视 · Enter：应用 · Esc：取消。",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "边缘：调整文本框大小 · Shift + 边缘：拉伸文字 · 角点：缩放",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "拖动：移动 · 方向键：1 px（Shift：10 px）· 角点：大小 · Cmd + 角点：透视 · 双击：编辑。",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "拖动：选择 · Shift：正方形 · Alt：从中心 · 空格：移动 · 先按 Shift/Alt：添加/减去。",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "拖动：选择 · Shift：正圆 · Alt：从中心 · 空格：移动 · 先按 Shift/Alt：添加/减去。",

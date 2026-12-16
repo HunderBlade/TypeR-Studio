@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "ไม่มีรูปภาพในคลิปบอร์ด",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "จุดจับ: กล่องข้อความ · Cmd + จุดจับ: ขนาด · ด้านนอก: หมุน · Esc / Cmd+Enter: เสร็จ",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "จุดจับ: ปรับขนาด · ด้านนอก: หมุน · Shift: อิสระ / 15° · Alt: จากกึ่งกลาง · Cmd + จุดจับ: เฉียง / เปอร์สเปกทีฟ · Enter: ใช้ · Esc: ยกเลิก",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "ด้านข้าง: ปรับขนาดกล่องข้อความ · Shift + ด้านข้าง: ยืดข้อความ · มุม: ปรับสเกล",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "ลาก: ย้าย · ลูกศร: 1 px (Shift: 10 px) · มุม: ขนาด · Cmd + มุม: เปอร์สเปกทีฟ · ดับเบิลคลิก: แก้ไข",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "ลาก: เลือก · Shift: สี่เหลี่ยมจัตุรัส · Alt: จากกึ่งกลาง · Space: ย้าย · กด Shift/Alt ก่อน: เพิ่ม/ลบ",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "ลาก: เลือก · Shift: วงกลม · Alt: จากกึ่งกลาง · Space: ย้าย · กด Shift/Alt ก่อน: เพิ่ม/ลบ",

@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "لا توجد صورة في الحافظة.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "المقابض: مربع النص · Cmd + مقبض: الحجم · بالخارج: تدوير · Esc / Cmd+Enter: تم.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "المقبض: تحجيم · بالخارج: تدوير · Shift: حر / 15° · Alt: من المركز · Cmd + مقبض: إمالة / منظور · Enter: تطبيق · Esc: إلغاء.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "الجوانب: تغيير حجم مربع النص · Shift + جانب: تمديد النص · الزوايا: تغيير المقياس",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "السحب: تحريك · الأسهم: 1 بكسل (Shift: 10 بكسل) · الزوايا: الحجم · Cmd + زاوية: منظور · النقر المزدوج: تحرير.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "السحب: تحديد · Shift: مربع · Alt: من المركز · المسافة: تحريك · Shift/Alt قبل السحب: إضافة/طرح.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "السحب: تحديد · Shift: دائرة · Alt: من المركز · المسافة: تحريك · Shift/Alt قبل السحب: إضافة/طرح.",

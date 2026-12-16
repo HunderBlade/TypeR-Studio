@@ -1926,7 +1926,7 @@
       });
       return;
     }
-    // A text in perspective gets handles too: they grow or stretch its surface (see "surface")
+    // A text in perspective gets handles too: sides reflow its box, corners scale its surface
     if (list.length !== 1 || list[0].kind !== "text") return;
     // Show Transform Controls off: the move tool shows neither frame nor handles to scale or
     // turn a text. Typing in it still shows them, as in Photoshop.
@@ -1972,7 +1972,7 @@
   // flowing again in it. Not one on a mesh, an outline or an envelope.
   const turnedBox = (layer) => Boolean(layer.rotated && layer.spin && !layer.warp && !layer.envelope && !PS.meshOk(layer.mesh) && !PS.outlineOk(layer.outline) && Math.abs(layer.spin[0] * layer.spin[3] - layer.spin[1] * layer.spin[2]) > 1e-6);
   // A text as its box is sized: a turned one as it is set, before its turn
-  const flatOf = (layer) => (turnedBox(layer) ? PS.straightOf(layer) : layer);
+  const flatOf = (layer) => layer.warp ? Object.assign({}, layer, { warp: null }) : turnedBox(layer) ? PS.straightOf(layer) : layer;
   // A turned text: its frame turns with it, and so do its handles. `typing`: it is typed in.
   const TURNED_CORNERS = ["nw", "ne", "se", "sw"];
   const TURNED_SIDES = ["n", "e", "s", "w"];
@@ -11165,8 +11165,8 @@
     const handled = handle && (handleWhileTyping ? doc.state.layers.find((layer) => layer.id === editing.id) : activeTexts()[0]);
     if (handled) {
       gestureCount++;
-      const kind = handle.kind.startsWith("warp") ? "warp" : handled.warp ? "surface" : boxHandle(handle, handled, handleWhileTyping, event) ? "side" : "scale";
-      const fromBox = kind === "side" && handleWhileTyping && inBoxOf(handled);
+      const kind = handle.kind.startsWith("warp") ? "warp" : handled.warp ? (handle.kind.length === 1 ? "side" : "surface") : boxHandle(handle, handled, handleWhileTyping, event) ? "side" : "scale";
+      const fromBox = kind === "side" && (handled.warp || handleWhileTyping) && inBoxOf(handled);
       // A turned text's box is sized as it is set, before its turn
       const flat = kind === "side" ? flatOf(handled) : handled;
       const frame = fromBox ? PS.textBoxOf(flat, doc) : PS.frameOf(flat, doc);
@@ -11617,10 +11617,11 @@
       const size = ops.scaleTextFrom(current.layer, factor, ax, ay, current.token);
       hud(`${size} ${T("px")}`, event);
       placeEditor();
-    } else if (current.kind === "surface") {
+    } else if (current.kind === "surface" || (current.kind === "side" && current.layer.warp && event.shiftKey)) {
       // A text in perspective grows or stretches as a picture would: its surface, from the
       // opposite side, or from the middle with Alt. A corner keeps the shape unless Shift is held.
-      const f = current.frame;
+      // Shift on a side stretches the original surface, even after reflowing mid-drag.
+      const f = current.kind === "side" ? PS.frameOf(current.layer, app.doc) : current.frame;
       const hx = current.handle.includes("e") ? 1 : current.handle.includes("w") ? -1 : 0;
       const hy = current.handle.includes("s") ? 1 : current.handle.includes("n") ? -1 : 0;
       const fromMiddle = event.altKey;
@@ -11665,8 +11666,17 @@
       let next = { left: f.left, top: boxTop, width: f.width, height: wasBox && !wasBox.autoHeight && !north && !south ? wasBox.height : baseHeight, autoHeight: wasBox ? Boolean(wasBox.autoHeight) : true };
       let dx = point[0] - current.start[0];
       let dy = point[1] - current.start[1];
-      // A turned text: along its own sides
-      if (turnedBox(current.layer)) {
+      // Measure the drag on the original plane, before perspective and corner scaling.
+      if (current.layer.warp) {
+        const { corners, source } = current.layer.warp;
+        const P = window.TypeRPerspective;
+        const m = P.squareTo(corners);
+        const start = P.fromQuad(m, ...current.start);
+        const end = P.fromQuad(m, ...point);
+        if (!start || !end || !P.onQuad(m, ...end)) return;
+        dx = (end[0] - start[0]) * source.width;
+        dy = (end[1] - start[1]) * source.height;
+      } else if (turnedBox(current.layer)) {
         const [a, b, c, d] = inverse2(current.layer.spin);
         [dx, dy] = [a * dx + c * dy, b * dx + d * dy];
       }
@@ -15968,7 +15978,8 @@
     renderPager();
     const painting = doc && maskPainting();
     const onMask = painting && (app.tool === "brush" || app.tool === "eraser");
-    const hint = transform ? T(TRANSFORM_HINT) : onMask && painting.target === "quick" ? T("Quick Mask: black takes away from the selection, white adds to it. Q: back to the selection.") : onMask && painting.target === "mask" ? T("On the layer mask: black hides the layer, white shows it, grey half. X: swap the colours.") : warpedLayer() ? T("Drag the corners onto the surface, and the middle points to curve it (Alt: one edge only). Shift: stay straight. Esc: done.") : !ui.editor.hidden && !Shell.touch ? T(TYPING_HINT) : `${app.tool === "reshape" ? T("Experimental tool, still being improved.") + " " : ""}${T(TOOL_HINT[app.tool] || "")}`;
+    const perspectiveBox = doc && app.tool === "move" && activeTexts().length === 1 && activeTexts()[0].warp;
+    const hint = transform ? T(TRANSFORM_HINT) : onMask && painting.target === "quick" ? T("Quick Mask: black takes away from the selection, white adds to it. Q: back to the selection.") : onMask && painting.target === "mask" ? T("On the layer mask: black hides the layer, white shows it, grey half. X: swap the colours.") : warpedLayer() ? T("Drag the corners onto the surface, and the middle points to curve it (Alt: one edge only). Shift: stay straight. Esc: done.") : !ui.editor.hidden && !Shell.touch ? T(TYPING_HINT) : perspectiveBox ? T("Sides: resize text box · Shift + side: stretch text · Corners: scale") : `${app.tool === "reshape" ? T("Experimental tool, still being improved.") + " " : ""}${T(TOOL_HINT[app.tool] || "")}`;
     say("status-hint", hint.replace(/\b(?:Cmd|Ctrl)\b/g, IS_MAC ? "Cmd" : "Ctrl"));
     ui.start.hidden = Boolean(doc);
   };

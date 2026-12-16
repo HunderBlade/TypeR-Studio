@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "У буфері обміну немає зображення.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Маркери: рамка · Cmd + маркер: розмір · Ззовні: поворот · Esc / Cmd+Enter: готово.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Маркер: масштаб · Ззовні: поворот · Shift: вільно / 15° · Alt: від центру · Cmd + маркер: нахил / перспектива · Enter: застосувати · Esc: скасувати.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Сторони: розмір текстового блока · Shift + сторона: розтягнути текст · Кути: масштаб",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Перетягування: зсув · Стрілки: 1 px (Shift: 10 px) · Кути: розмір · Cmd + кут: перспектива · Подвійне клацання: редагувати.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Перетягування: виділення · Shift: квадрат · Alt: від центру · Пробіл: зсув · Shift/Alt до початку: додати/відняти.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Перетягування: виділення · Shift: коло · Alt: від центру · Пробіл: зсув · Shift/Alt до початку: додати/відняти.",

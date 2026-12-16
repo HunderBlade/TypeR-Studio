@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "Er staat geen afbeelding op het klembord.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Grepen: tekstvak · Cmd + greep: grootte · Buiten: draaien · Esc / Cmd+Enter: klaar.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Greep: schalen · Buiten: draaien · Shift: vrij / 15° · Alt: vanuit het midden · Cmd + greep: schuintrekken / perspectief · Enter: toepassen · Esc: annuleren.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Zijkanten: tekstvak aanpassen · Shift + zijkant: tekst uitrekken · Hoeken: schalen",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Slepen: verplaatsen · Pijltjes: 1 px (Shift: 10 px) · Hoeken: grootte · Cmd + hoek: perspectief · Dubbelklik: bewerken.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Slepen: selecteren · Shift: vierkant · Alt: vanuit het midden · Spatie: verplaatsen · Shift/Alt vooraf: toevoegen/aftrekken.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Slepen: selecteren · Shift: cirkel · Alt: vanuit het midden · Spatie: verplaatsen · Shift/Alt vooraf: toevoegen/aftrekken.",

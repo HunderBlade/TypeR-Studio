@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "W schowku nie ma obrazu.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Uchwyty: pole tekstowe · Cmd + uchwyt: rozmiar · Poza: obrót · Esc / Cmd+Enter: gotowe.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Uchwyt: skala · Poza: obrót · Shift: swobodnie / 15° · Alt: od środka · Cmd + uchwyt: pochylenie / perspektywa · Enter: zastosuj · Esc: anuluj.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Boki: zmień rozmiar pola tekstowego · Shift + bok: rozciągnij tekst · Rogi: skaluj",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Przeciągnij: przesuń · Strzałki: 1 px (Shift: 10 px) · Narożniki: rozmiar · Cmd + narożnik: perspektywa · Dwuklik: edytuj.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Przeciągnij: zaznacz · Shift: kwadrat · Alt: od środka · Spacja: przesuń · Shift/Alt przed: dodaj/odejmij.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Przeciągnij: zaznacz · Shift: okrąg · Alt: od środka · Spacja: przesuń · Shift/Alt przed: dodaj/odejmij.",

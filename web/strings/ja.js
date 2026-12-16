@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "クリップボードに画像がありません。",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "ハンドル：テキストボックス · Cmd + ハンドル：サイズ · 外側：回転 · Esc / Cmd+Enter：確定。",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "ハンドル：拡大縮小 · 外側：回転 · Shift：自由 / 15° · Alt：中心基準 · Cmd + ハンドル：ゆがみ / 遠近法 · Enter：適用 · Esc：キャンセル。",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "辺：テキストボックスのサイズ変更 · Shift + 辺：文字を伸縮 · 角：拡大・縮小",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "ドラッグ：移動 · 矢印：1 px（Shift：10 px）· 角：サイズ · Cmd + 角：遠近法 · ダブルクリック：編集。",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "ドラッグ：選択 · Shift：正方形 · Alt：中心から · スペース：移動 · 先に Shift/Alt：追加/削除。",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "ドラッグ：選択 · Shift：正円 · Alt：中心から · スペース：移動 · 先に Shift/Alt：追加/削除。",

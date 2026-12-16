@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "Tidak ada gambar di papan klip.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Pegangan: kotak teks · Cmd + pegangan: ukuran · Di luar: putar · Esc / Cmd+Enter: selesai.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Pegangan: skala · Di luar: putar · Shift: bebas / 15° · Alt: dari tengah · Cmd + pegangan: miring / perspektif · Enter: terapkan · Esc: batal.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Sisi: ubah ukuran kotak teks · Shift + sisi: regangkan teks · Sudut: ubah skala",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Seret: geser · Panah: 1 px (Shift: 10 px) · Sudut: ukuran · Cmd + sudut: perspektif · Klik ganda: edit.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Seret: seleksi · Shift: persegi · Alt: dari tengah · Spasi: geser · Shift/Alt sebelumnya: tambah/kurangi.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Seret: seleksi · Shift: lingkaran · Alt: dari tengah · Spasi: geser · Shift/Alt sebelumnya: tambah/kurangi.",

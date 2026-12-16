@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "Không có hình ảnh nào trong bộ nhớ tạm.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Tay nắm: khung chữ · Cmd + tay nắm: cỡ chữ · Bên ngoài: xoay · Esc / Cmd+Enter: xong.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Tay nắm: co giãn · Bên ngoài: xoay · Shift: tự do / 15° · Alt: từ tâm · Cmd + tay nắm: xiên / phối cảnh · Enter: áp dụng · Esc: hủy.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Cạnh: đổi kích thước hộp văn bản · Shift + cạnh: kéo giãn chữ · Góc: thu phóng",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Kéo: di chuyển · Mũi tên: 1 px (Shift: 10 px) · Góc: cỡ · Cmd + góc: phối cảnh · Nhấp đúp: sửa.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Kéo: chọn · Shift: hình vuông · Alt: từ tâm · Space: di chuyển · Shift/Alt trước: thêm/bớt.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Kéo: chọn · Shift: hình tròn · Alt: từ tâm · Space: di chuyển · Shift/Alt trước: thêm/bớt.",

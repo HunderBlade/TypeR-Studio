@@ -1771,7 +1771,7 @@
       return Object.assign({}, layer, layer.warp.auto ? { offSurface: true } : null, { raster: null, warp });
     }
     const plain = Object.assign({}, layer, { raster: null, warp: null, rotated: false, spin: null });
-    const f = frameOf(plain, doc);
+    const f = layoutLayer(plain, doc).frame || frameOf(plain, doc);
     const [ax, ay] = anchorOf(layer.params.layerText, doc);
     const width = Math.max(1, f.width);
     const height = Math.max(1, f.height);
@@ -1832,7 +1832,7 @@
   const laidOn = (layer, zone, doc) => {
     const P = window.TypeRPerspective;
     const plain = Object.assign({}, layer, { raster: null, warp: null, rotated: false, spin: null });
-    const f = frameOf(plain, doc);
+    const f = layoutLayer(plain, doc).frame || frameOf(plain, doc);
     const [ax, ay] = anchorOf(layer.params.layerText, doc);
     const width = Math.max(1, f.width);
     const height = Math.max(1, f.height);
@@ -1856,8 +1856,11 @@
       const middle = placeOnSurface(layer, doc);
       const at = P.fromQuad(m, middle[0], middle[1]);
       if (!at) return null;
-      u0 = at[0] - (width * auto[0]) / ux / 2;
-      v0 = at[1] - (height * auto[1]) / uy / 2;
+      // The visible letters landed here. Keep their centre in place even when the
+      // paragraph has unused space on one side.
+      const ink = frameOf(plain, doc);
+      u0 = at[0] - ((ink.xMid - f.left) * auto[0]) / ux;
+      v0 = at[1] - ((ink.yMid - f.top) * auto[1]) / uy;
     }
     const u1 = u0 + (width * auto[0]) / ux;
     const v1 = v0 + (height * auto[1]) / uy;
@@ -18455,7 +18458,25 @@
         [x, y] = [ax + spin[0] * (x - ax) + spin[2] * (y - ay), ay + spin[1] * (x - ax) + spin[3] * (y - ay)];
       }
       lt.textClickPoint = { horizontal: (x / doc.width) * 100, vertical: (y / doc.height) * 100 };
-      commitState(doc, "Text Box", { layers: replaceLayer(doc, base, { params, raster: null }) }, coalesce);
+      const patch = { params, raster: null };
+      if (base.warp) {
+        // Project the reflowed box through the original plane. Its automatic dimension
+        // is known only after wrapping. Keep the same scale on Auto Perspective zones.
+        const { width, height } = relativeLayout(lt, doc.resolution).frame;
+        const left = orientation === "vertical" ? -width : 0;
+        const [ax, ay] = anchorOf(base.params.layerText, doc);
+        const { source, corners } = base.warp;
+        const P = window.TypeRPerspective;
+        const m = P.squareTo(corners);
+        const u = (x + left - ax - source.left) / source.width;
+        const v = (y - ay - source.top) / source.height;
+        const right = u + width / source.width;
+        const bottom = v + height / source.height;
+        const quad = [[u, v], [right, v], [right, bottom], [u, bottom]].map(([a, b]) => P.onQuad(m, a, b));
+        if (!quad.every(Boolean) || width <= 0 || height <= 0) return;
+        patch.warp = Object.assign({}, base.warp, { source: { left, top: 0, width, height }, corners: quad });
+      }
+      commitState(doc, "Text Box", { layers: replaceLayer(doc, base, patch) }, coalesce);
       firePanelEvent(EVENT_HISTORY);
     },
     // The corners: the size of the text, with its box, around a fixed point of the frame
@@ -18912,7 +18933,8 @@
       const doc = app.doc;
       const layer = doc && doc.state.layers.find((item) => item.id === id && item.kind === "text");
       if (!layer || layer.warp || layer.rotated) return;
-      const f = frameOf(Object.assign({}, layer, { raster: null }), doc);
+      const plain = Object.assign({}, layer, { raster: null });
+      const f = layoutLayer(plain, doc).frame || frameOf(plain, doc);
       const [ax, ay] = anchorOf(layer.params.layerText, doc);
       const width = Math.max(1, f.width);
       const height = Math.max(1, f.height);
@@ -18930,7 +18952,7 @@
     setTextWarp(base, warp, coalesce) {
       const doc = app.doc;
       if (!doc || !doc.state.layers.some((item) => item.id === base.id)) return;
-      commitState(doc, "Perspective", { layers: replaceLayer(doc, base, { warp }) }, coalesce);
+      commitState(doc, "Perspective", { layers: replaceLayer(doc, base, { warp, params: base.params, raster: base.raster }) }, coalesce);
       firePanelEvent(EVENT_HISTORY);
     },
     // Photoshop's Warp Text on these texts: `envelope` as TypeRTextWarp takes it, null for None.

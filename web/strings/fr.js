@@ -2008,6 +2008,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "Il n’y a pas d’image dans le presse-papiers.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Poignées : zone de texte · Cmd + poignée : taille · Extérieur : pivoter · Échap / Cmd+Entrée : terminer.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Poignée : taille · Extérieur : pivoter · Maj : libre / 15° · Alt : depuis le centre · Cmd + poignée : inclinaison / perspective · Entrée : appliquer · Échap : annuler.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Côtés : redimensionner le bloc · Maj + côté : étirer le texte · Coins : mise à l’échelle",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Glisser : déplacer · Flèches : 1 px (Maj : 10 px) · Coins : taille · Cmd + coin : perspective · Double-clic : modifier.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Glisser : sélectionner · Maj : carré · Alt : depuis le centre · Espace : déplacer · Maj/Alt avant : ajouter/soustraire.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Glisser : sélectionner · Maj : cercle · Alt : depuis le centre · Espace : déplacer · Maj/Alt avant : ajouter/soustraire.",

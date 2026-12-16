@@ -2007,6 +2007,7 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "There is no picture on the clipboard.": "In der Zwischenablage ist kein Bild.",
     "Handles: text box · Cmd + handle: size · Outside: rotate · Esc / Cmd+Enter: done.": "Griffe: Textfeld · Cmd + Griff: Größe · Außen: drehen · Esc / Cmd+Eingabe: fertig.",
     "Handle: scale · Outside: rotate · Shift: free / 15° · Alt: from centre · Cmd + handle: skew / perspective · Enter: apply · Esc: cancel.": "Griff: skalieren · Außen: drehen · Umschalt: frei / 15° · Alt: von der Mitte · Cmd + Griff: neigen / Perspektive · Eingabe: anwenden · Esc: abbrechen.",
+    "Sides: resize text box · Shift + side: stretch text · Corners: scale": "Seiten: Textrahmen ändern · Umschalt + Seite: Text strecken · Ecken: skalieren",
     "Drag: move · Arrows: 1 px (Shift: 10 px) · Corners: size · Cmd + corner: perspective · Double-click: edit.": "Ziehen: verschieben · Pfeile: 1 px (Umschalt: 10 px) · Ecken: Größe · Cmd + Ecke: Perspektive · Doppelklick: bearbeiten.",
     "Drag: select · Shift: square · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Ziehen: auswählen · Umschalt: Quadrat · Alt: von der Mitte · Leertaste: verschieben · Umschalt/Alt vorher: hinzufügen/abziehen.",
     "Drag: select · Shift: circle · Alt: from centre · Space: move · Shift/Alt before: add/subtract.": "Ziehen: auswählen · Umschalt: Kreis · Alt: von der Mitte · Leertaste: verschieben · Umschalt/Alt vorher: hinzufügen/abziehen.",
