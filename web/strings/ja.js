@@ -1229,6 +1229,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Find layers": "レイヤーを検索",
     "Find Layers": "レイヤーを検索",
     "Search…": "検索…",
+    "Search settings…": "設定を検索…",
+    "Search tools, commands and settings…": "ツール、コマンド、設定を検索…",
     "Search tools and commands…": "ツールとコマンドを検索…",
     "Name or text": "名前またはテキスト",
     "Text layers": "テキストレイヤー",

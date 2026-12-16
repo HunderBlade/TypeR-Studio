@@ -1229,6 +1229,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Find layers": "Katman bul",
     "Find Layers": "Katman Bul",
     "Search…": "Ara…",
+    "Search settings…": "Ayarlarda ara…",
+    "Search tools, commands and settings…": "Araç, komut ve ayar ara…",
     "Search tools and commands…": "Araç ve komut ara…",
     "Name or text": "Ad veya metin",
     "Text layers": "Metin katmanları",

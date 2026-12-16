@@ -381,7 +381,7 @@
     };
     modal.showModal();
     const first = Object.values(inputs)[0];
-    if (Shell.touch && modal.classList.contains("modal--settings")) return;
+    if (modal.classList.contains("modal--settings")) return; // The settings pane chooses its own focus.
     if (first) {
       first.focus();
       if (first.select) first.select();
@@ -5571,21 +5571,108 @@
   };
   const openFontFixer = () => window.TypeRFontFixer({ Fonts, T, keyLabel, download, ICON });
   const openUpscaler = () => window.TypeRUpscale(T, keyLabel(setupKeysOf("UpscaleR")));
-  const showSettings = async (tab = "general") => {
+  const SETTINGS_TABS = [["general", "General", "settings"], ["appearance", "Appearance", "eye"], ["generative", "Generative Fill", "sparkles"], ["shortcuts", "Keyboard Shortcuts", "keyboard"]];
+
+  // Both searches use the dialog's field definitions, without building any of its panes.
+  const desktopSettings = async () => {
+    const { discord, autoUpdates } = window.TypeRDesktop || {};
+    const [available, updates] = await Promise.all([
+      discord && discord.available().catch(() => false),
+      autoUpdates && autoUpdates.get().catch(() => null),
+    ]);
+    return { discord: available, autoUpdates: updates };
+  };
+  const settingsFields = ({ discord, autoUpdates } = {}) => {
+    const d = app.textDefaults;
+    const Stats = window.TypeRStats;
+    const updatesShown = typeof autoUpdates === "boolean";
+    return [
+      { id: "lang", label: "Interface language", value: lang, options: Object.keys(LANGUAGES).map((code) => [code, LANGUAGES[code]]) },
+      { id: "wheel", label: "Navigation mode", value: settings.wheel, options: [["pan", T("Like Photoshop")], ["zoom", T("Wheel zooms, wheel click moves")]], hint: (value) => (value === "zoom" ? T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.") : T("Alt + wheel: zoom · Ctrl + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl")) },
+      { id: "wheelSpeed", label: "Mouse wheel speed", value: settings.wheelSpeed, options: [["verySlow", T("Very slow")], ["slow", T("Slow")], ["normal", T("Normal")], ["fast", T("Fast")]], hint: () => T("Mouse only.") },
+      ...(Flow && !Shell.touch ? [
+        { id: "workspace", label: "Page display", value: settings.workspace, options: [["solo", T("Solo mode")], ["flow", T("Flow mode")]], hint: (value) => T(value === "flow" ? "All chapter pages on one canvas; the script follows the page in view." : "One page per tab, like Photoshop.") },
+        { id: "flowDirection", label: "Page layout", value: settings.flowDirection, options: FLOW_DIRECTIONS.map(([id, name]) => [id, T(name)]) },
+        { id: "flowGap", label: "Space between pages", value: flowGapOf(settings.flowDirection), type: "number", min: 0, max: FLOW_GAP_MAX, step: 10 },
+        { id: "flowPerRow", label: "Pages per row", value: settings.flowPerRow, type: "number", min: 0, max: 500, step: 1, hint: () => T("0: all pages on one row.") },
+        { id: "flowPairs", label: "Pages two by two", type: "checkbox", checked: settings.flowPairs, hint: () => fill(T("Facing spreads ({keys} shifts by one page)."), { keys: keyLabel(setupKeysOf("Shift Pairs by One Page")) || `${T("View")} → ${T("Shift Pairs by One Page")}` }) },
+      ] : []),
+      { id: "zoomSpeed", label: "Zoom speed", value: settings.zoomSpeed, options: [["normal", T("Normal")], ["fast", T("Fast")], ["veryFast", T("Very fast")]], hint: () => T("Drag with Ctrl + Space or the Zoom tool.").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl") },
+      ...(Stats ? [{ id: "stats", label: "Anonymous usage statistics", type: "checkbox", checked: Stats.enabled(), hint: () => T("Sends daily app version, OS, language, tool counts and errors. No personal data or files.") }] : []),
+      ...(updatesShown ? [{ id: "autoUpdates", label: "Automatic updates", type: "checkbox", checked: autoUpdates }] : []),
+      ...(discord ? [{ id: "discord", label: "Discord activity", value: settings.discord, options: [["page", T("With the page's name")], ["app", T("Without the page's name")], ["off", T("Off")]], hint: () => T("Requires Discord running on this computer.") }] : []),
+      { id: "newTextStyle", label: "Style of new text", value: settings.newTextStyle, options: [["layer", T("The selected text's")], ["typer", T("The style selected in TypeR")], ["tool", T("The Type tool's settings")]], hint: (value) => fill(T(NEW_TEXT_STYLE_HINTS[value] || NEW_TEXT_STYLE_HINTS.layer), { key: SWAP_LOOK_KEY }) },
+      { id: "placeAt", label: "Place Embedded", value: settings.placeAt, options: [["page", T("In the middle of the page")], ["view", T("In the middle of the view")]], hint: () => T("Or centred in the active selection.") },
+      { id: "language", label: "Language of new text", value: d.language, options: PS.TEXT_LANGUAGES.map(([name, , own]) => [name, own]) },
+      { id: "ligature", label: "Standard ligatures in new text", type: "checkbox", checked: d.ligature },
+      { id: "hyphenate", label: "Hyphenate new paragraph text", type: "checkbox", checked: Boolean(d.hyphenate) },
+      { id: "textOnTop", label: "Always place new text on top", type: "checkbox", checked: Boolean(d.textOnTop), hint: () => T("When off: placed above the selected layer.") },
+      { id: "typeUnit", label: "Type units", value: d.typeUnit === "pixels" ? "pixels" : "points", options: [["points", T("Points (pt)")], ["pixels", T("Pixels (px)")]], hint: (value) => (value === "pixels" ? T("Display unit only; texts and styles don't change.") : T("1 pt = 1 px at 72 ppi.")) },
+      { id: "sizeStep", label: "Text size step", value: settings.sizeStep, type: "number", min: 0.1, step: "any", hint: () => T("Ctrl + Shift + < / > (5× with Alt).").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl") },
+    ];
+  };
+
+  const settingsAliases = lang === "fr" ? "réglages|préférences" : "preferences";
+  const settingsEntries = (fields, local = false) => {
+    const entries = [];
+    const tabs = Object.fromEntries(SETTINGS_TABS.map(([id, title]) => [id, title]));
+    const add = (tab, id, english, keywords = [], name = T(english)) => {
+      const section = tabs[tab];
+      let place = T("Settings");
+      if (tab === "panel") place = T("TypeR Settings");
+      else if (id) place = local ? T(section) : `${place} › ${T(section)}`;
+      const context = ["Settings", settingsAliases, T("Settings"), section, place].join("|");
+      entries.push({ tab, id, name, english, place, context, keywords: keywords.join("|") });
+    };
+    for (const [tab, title] of SETTINGS_TABS) {
+      // The global search already lists the Keyboard Shortcuts menu command.
+      if ((tab === "generative" && !Gen) || (tab === "shortcuts" && (Shell.touch || !local))) continue;
+      add(tab, null, title);
+    }
+    for (const { id, label, options, hint, value } of fields) {
+      if (Shell.touch && ["wheel", "wheelSpeed", "zoomSpeed", "sizeStep"].includes(id)) continue;
+      const words = options ? options.map(([, text]) => text) : [];
+      if (hint) words.push(hint(value));
+      if (id === "hyphenate") words.push("hyphenation");
+      if (id.startsWith("flow")) words.push("Flow", T("Flow mode"));
+      if (id === "flowDirection") words.push(...FLOW_DIRECTIONS.map(([, name]) => name));
+      add("general", id, label, words);
+    }
+    if (canChooseFolder) add("general", "folder", "Default folder", [T("Starting folder for Open, Save As and Export.")]);
+    add("appearance", "theme", "Theme", [
+      ...THEMES.map(([, name]) => name.startsWith("settings") ? panelText(name, "Pure dark") : name),
+      panelText("settingsThemeNew", "New theme"), panelText("settingsThemeImage", "Custom image"),
+      panelText("settingsThemeModeDark", "Dark"), panelText("settingsThemeModeLight", "Light"),
+    ], panelText("settingsGroupTheme", "Theme"));
+    if (Gen) {
+      const services = Object.keys(Gen.SERVICES);
+      add("generative", "service", "Service", services.map(serviceName));
+      add("generative", "model", "Model", services.flatMap((id) => Gen.SERVICES[id].models.map(([, name]) => name)));
+      add("generative", "quality", "Quality");
+      add("generative", "once", "One Generation", [oneGenerationHint()]);
+      add("generative", "prompt", "Text removal prompt", [T("Advanced"), T("Custom prompt")]);
+      add("generative", "tones", "Match the page's tones", [T("Adapts the generated area's brightness to the page.")]);
+      add("generative", "keys", "API keys", services.filter((id) => Gen.SERVICES[id].keyUrl).map(serviceName));
+      add("generative", "other", "Other models", [T("Model slug")]);
+    }
+    if (!local && !Shell.touch && tourButton("settings")) {
+      for (const [id, key, english] of TYPER_SETTINGS_TABS) add("panel", id, english, [], panelText(key, english));
+    }
+    return entries;
+  };
+
+  const showSettings = async (tab = "general", destination = null) => {
     const d = app.textDefaults;
     const shortcuts = Shell.touch ? null : shortcutEditor();
     const generative = Gen ? generativePane() : null;
     const appearance = appearancePane();
-    // Discord activity: in the desktop app only, a browser can't reach Discord
-    const Discord = window.TypeRDesktop && window.TypeRDesktop.discord;
-    const discord = Boolean(Discord) && (await Discord.available().catch(() => false));
-    // Automatic updates: in the desktop app only, from the version that can turn them off
-    const Updates = window.TypeRDesktop && window.TypeRDesktop.autoUpdates;
-    const autoUpdates = Updates ? await Updates.get().catch(() => null) : null;
+    const Updates = window.TypeRDesktop?.autoUpdates;
+    const { discord, autoUpdates } = await desktopSettings();
+    const fields = settingsFields({ discord, autoUpdates });
     const updatesShown = typeof autoUpdates === "boolean";
     const Stats = window.TypeRStats;
     // The default folder picked here, kept with OK: undefined while unchanged, null for none
-    let folderChoice;
+    let folderChoice, folderButton;
     const folderCard = () => {
       const box = document.createElement("div");
       box.className = "set__card";
@@ -5608,6 +5695,7 @@
       const choose = document.createElement("button");
       choose.type = "button";
       choose.className = "btn";
+      folderButton = choose;
       const clear = iconButton("close", T("Clear"), false, () => {
         folderChoice = null;
         show();
@@ -5783,15 +5871,62 @@
         const main = document.createElement("div");
         main.className = "settings__main";
         const buttons = {};
-        const open = (name) => {
+        let picker, section, pending;
+        const trail = document.createElement("p");
+        trail.className = "settings__trail";
+        trail.setAttribute("role", "status");
+        const reveal = (entry) => {
+          main.querySelector(".is-found")?.classList.remove("is-found");
+          trail.textContent = "";
+          pending = null;
+          if (!entry) return;
+          const { tab, id } = entry;
+          const pane = panes[tab];
+          let control;
+          if (tab === "general") {
+            control = id === "folder" ? folderButton : inputs[id || "lang"];
+            if (control?.closest(".set__row")?.hidden) {
+              // Point to the choice that unlocks the row. A search never changes the draft.
+              pending = entry;
+              control = isFlow() ? inputs.flowDirection : inputs.workspace;
+              trail.textContent = [isFlow() ? T("Page layout") : T("Flow mode"), entry.name].join(" › ");
+            }
+            if (control?.hidden) control = control.closest(".set__row").querySelector('[aria-checked="true"]');
+          } else if (tab === "generative") {
+            const [target, ...path] = generative.searchTarget(id);
+            control = target;
+            if (path.length) {
+              pending = entry;
+              trail.textContent = [...path, entry.name].join(" › ");
+            }
+          } else if (tab === "appearance") control = pane.querySelector(".themes__card.is-on");
+          else if (tab === "shortcuts") control = pane.querySelector('input[type="search"]');
+          if (!control) return;
+          const row = control.closest(".set__row, label, .gensettings__prompt") || control;
+          row.classList.add("is-found");
+          if (Shell.touch) document.activeElement?.blur();
+          else control.focus({ preventScroll: true });
+          row.scrollIntoView({ block: "center" });
+        };
+        // Follow a conditional result when the user makes the prerequisite choice.
+        flowListeners.push(() => { if (pending) reveal(pending); });
+        main.addEventListener("change", (event) => {
+          if (pending && (event.target === inputs.flowDirection || event.target.closest(".gensettings .is-found"))) reveal(pending);
+        });
+        const open = (name, entry) => {
+          search.clear();
+          section = name;
+          if (picker) picker.value = name;
           Object.keys(panes).forEach((key) => {
             panes[key].hidden = key !== name;
             buttons[key].classList.toggle("is-on", key === name);
             buttons[key].setAttribute("aria-current", key === name ? "page" : "false");
           });
-          if (name === "generative" && !Shell.touch) setTimeout(generative.focusKey);
+          reveal(entry);
+          if (!entry && name === "generative" && !Shell.touch) setTimeout(generative.focusKey);
         };
-        [["general", T("General"), "settings"], ["appearance", T("Appearance"), "eye"], ["generative", T("Generative Fill"), "sparkles"], ["shortcuts", T("Keyboard Shortcuts"), "keyboard"]].filter(([name]) => panes[name]).forEach(([name, text, icon]) => {
+        SETTINGS_TABS.filter(([name]) => panes[name]).forEach(([name, english, icon]) => {
+          const text = T(english);
           const button = document.createElement("button");
           button.type = "button";
           button.innerHTML = ICON[icon];
@@ -5803,6 +5938,7 @@
           nav.appendChild(button);
           if (name !== "general") panes[name].prepend(heading(text));
         });
+        const entries = settingsEntries(fields, true);
         const toolLink = (name, icon, action) => {
           const button = document.createElement("button");
           button.type = "button";
@@ -5811,6 +5947,7 @@
           button.title = [name, keyLabel(setupKeysOf(name))].filter(Boolean).join(" · ");
           button.addEventListener("click", action);
           nav.appendChild(button);
+          entries.push({ name, english: name, place: T("Tools"), button });
         };
         toolLink("Font FixeR", ICON.text, openFontFixer);
         if (window.TypeRDesktop?.upscale) toolLink("UpscaleR", ICON.image, openUpscaler);
@@ -5831,6 +5968,7 @@
             away.className = "settings__arrow";
             away.textContent = "↗";
             button.append(label, away);
+            entries.push({ name: label.textContent, english, place: T("TypeR Settings"), button });
             button.title = T("Opens in the TypeR panel");
             button.addEventListener("click", () => {
               // What was changed here is kept, as with OK
@@ -5841,22 +5979,42 @@
             nav.appendChild(button);
           });
         }
-        main.append(...Object.values(panes));
+        const search = searchPicker(entries, T("Search settings…"), (entry) => {
+          if (entry.button) {
+            search.clear();
+            entry.button.click();
+          } else open(entry.tab, entry);
+        }, true);
+        const bar = document.createElement("div");
+        bar.className = "settings__search";
+        bar.innerHTML = ICON.search;
+        const field = search.field;
+        field.autofocus = !Shell.touch && tab === "general" && !destination;
+        field.title = [field.placeholder, keyLabel(searchItem.keys)].filter(Boolean).join(" · ");
+        field.addEventListener("input", () => reveal(null));
+        const record = ui.modal.onkeydown;
+        ui.modal.onkeydown = (event) => {
+          if (record) record(event);
+          if (!event.defaultPrevented && searchItem.keys && matches(event, searchItem.keys) && (isCommand(event) || !isText(event.target))) {
+            event.preventDefault();
+            field.focus();
+            field.select();
+          }
+        };
+        bar.append(field, trail);
+        main.append(bar, search.list, ...Object.values(panes));
         const initial = panes[tab] ? tab : "general";
         if (Shell.touch) {
           // A native section picker keeps every destination in reach even
           // when translated names are longer than the width of the phone.
-          const picker = document.createElement("select");
+          picker = document.createElement("select");
           picker.setAttribute("aria-label", title.textContent);
           for (const [key, button] of Object.entries(buttons)) picker.add(new Option(button.textContent, key));
           const tools = [...nav.querySelectorAll(".settings__away")];
           tools.forEach((button, index) => picker.add(new Option(button.textContent + " ↗", String(index))));
-          let section = initial;
-          picker.value = section;
           picker.addEventListener("change", () => {
             if (panes[picker.value]) {
-              section = picker.value;
-              open(section);
+              open(picker.value);
             } else {
               const tool = tools[Number(picker.value)];
               picker.value = section;
@@ -5875,32 +6033,10 @@
           });
         }
         middle.append(nav, main);
-        open(initial);
+        if (destination) queueMicrotask(() => open(initial, destination));
+        else open(initial);
       },
-      fields: [
-        { id: "lang", label: T("Interface language"), value: lang, options: Object.keys(LANGUAGES).map((code) => [code, LANGUAGES[code]]) },
-        { id: "wheel", label: T("Navigation mode"), value: settings.wheel, options: [["pan", T("Like Photoshop")], ["zoom", T("Wheel zooms, wheel click moves")]], hint: (value) => (value === "zoom" ? T("Alt + wheel: scroll · Shift + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.") : T("Alt + wheel: zoom · Ctrl + wheel: sideways · Trackpad: 2 fingers scroll, pinch zooms.").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl")) },
-        { id: "wheelSpeed", label: T("Mouse wheel speed"), value: settings.wheelSpeed, options: [["verySlow", T("Very slow")], ["slow", T("Slow")], ["normal", T("Normal")], ["fast", T("Fast")]], hint: () => T("Mouse only.") },
-        ...(Flow && !Shell.touch ? [
-          { id: "workspace", label: T("Page display"), value: settings.workspace, options: [["solo", T("Solo mode")], ["flow", T("Flow mode")]], hint: (value) => T(value === "flow" ? "All chapter pages on one canvas; the script follows the page in view." : "One page per tab, like Photoshop.") },
-          { id: "flowDirection", label: T("Page layout"), value: settings.flowDirection, options: FLOW_DIRECTIONS.map(([id, name]) => [id, T(name)]) },
-          { id: "flowGap", label: T("Space between pages"), value: flowGapOf(settings.flowDirection), type: "number", min: 0, max: FLOW_GAP_MAX, step: 10 },
-          { id: "flowPerRow", label: T("Pages per row"), value: settings.flowPerRow, type: "number", min: 0, max: 500, step: 1, hint: () => T("0: all pages on one row.") },
-          { id: "flowPairs", label: T("Pages two by two"), type: "checkbox", checked: settings.flowPairs, hint: () => fill(T("Facing spreads ({keys} shifts by one page)."), { keys: keyLabel(setupKeysOf("Shift Pairs by One Page")) || `${T("View")} → ${T("Shift Pairs by One Page")}` }) },
-        ] : []),
-        { id: "zoomSpeed", label: T("Zoom speed"), value: settings.zoomSpeed, options: [["normal", T("Normal")], ["fast", T("Fast")], ["veryFast", T("Very fast")]], hint: () => T("Drag with Ctrl + Space or the Zoom tool.").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl") },
-        ...(Stats ? [{ id: "stats", label: T("Anonymous usage statistics"), type: "checkbox", checked: Stats.enabled(), hint: () => T("Sends daily app version, OS, language, tool counts and errors. No personal data or files.") }] : []),
-        ...(updatesShown ? [{ id: "autoUpdates", label: T("Automatic updates"), type: "checkbox", checked: autoUpdates }] : []),
-        ...(discord ? [{ id: "discord", label: T("Discord activity"), value: settings.discord, options: [["page", T("With the page's name")], ["app", T("Without the page's name")], ["off", T("Off")]], hint: () => T("Requires Discord running on this computer.") }] : []),
-        { id: "newTextStyle", label: T("Style of new text"), value: settings.newTextStyle, options: [["layer", T("The selected text's")], ["typer", T("The style selected in TypeR")], ["tool", T("The Type tool's settings")]], hint: (value) => fill(T(NEW_TEXT_STYLE_HINTS[value] || NEW_TEXT_STYLE_HINTS.layer), { key: SWAP_LOOK_KEY }) },
-        { id: "placeAt", label: T("Place Embedded"), value: settings.placeAt, options: [["page", T("In the middle of the page")], ["view", T("In the middle of the view")]], hint: () => T("Or centred in the active selection.") },
-        { id: "language", label: T("Language of new text"), value: d.language, options: PS.TEXT_LANGUAGES.map(([name, , own]) => [name, own]) },
-        { id: "ligature", label: T("Standard ligatures in new text"), type: "checkbox", checked: d.ligature },
-        { id: "hyphenate", label: T("Hyphenate new paragraph text"), type: "checkbox", checked: Boolean(d.hyphenate) },
-        { id: "textOnTop", label: T("Always place new text on top"), type: "checkbox", checked: Boolean(d.textOnTop), hint: () => T("When off: placed above the selected layer.") },
-        { id: "typeUnit", label: T("Type units"), value: d.typeUnit === "pixels" ? "pixels" : "points", options: [["points", T("Points (pt)")], ["pixels", T("Pixels (px)")]], hint: (value) => (value === "pixels" ? T("Display unit only; texts and styles don't change.") : T("1 pt = 1 px at 72 ppi.")) },
-        { id: "sizeStep", label: T("Text size step"), value: settings.sizeStep, type: "number", min: 0.1, step: "any", hint: () => T("Ctrl + Shift + < / > (5× with Alt).").replace(/\bCtrl\b/g, IS_MAC ? "Cmd" : "Ctrl") },
-      ],
+      fields: fields.map((field) => ({ ...field, label: T(field.label) })),
     });
     if (generative) generative.dispose();
     if (!answer) return;
@@ -7570,6 +7706,25 @@
     showApiSections();
     return {
       pane,
+      // Resolve against the live draft. If the setting is unavailable, show a path
+      // through a compatible service and model without switching either automatically.
+      searchTarget: (id) => {
+        const controls = { model: modelSelect, quality: qualitySelect, once: onceSwitch, prompt, tones: tonesSwitch, keys: keyInputs[service] || Object.values(keyInputs)[0], other: slugInput };
+        const target = controls[id] || serviceSelect;
+        if (!target.closest("[hidden]")) {
+          if (id === "prompt") advanced.open = true;
+          return [target];
+        }
+        if (id === "keys" || id === "other") return [serviceSelect, Object.keys(keyInputs).map(serviceName).join(" / ")];
+        if (id === "prompt" && !onceSwitch.parentElement.hidden) return [onceSwitch, T("One Generation")];
+        for (const name of new Set([service, ...Object.keys(Gen.SERVICES)])) {
+          const model = Gen.SERVICES[name].models.find(([value]) => id === "quality"
+            ? Gen.qualitiesOf(name, value)
+            : Gen.supportsOneGeneration({ service: name, models: { [name]: value } }));
+          if (model) return name === service ? [modelSelect, model[1]] : [serviceSelect, serviceName(name), model[1]];
+        }
+        return [serviceSelect, T("Service")];
+      },
       dispose: () => listeners.abort(),
       focusKey: () => {
         if (service === "adobe" && adobeButton && !adobeButton.hidden) adobeButton.focus();
@@ -24866,7 +25021,7 @@
   }, true);
   window.addEventListener("blur", closeContextMenu);
 
-  /* ---- Edit > Search: a tool or a command, found by its name ---- */
+  /* ---- Edit > Search: tools, commands and settings ---- */
 
   // As Photoshop's Search: every tool, every menu's command (TypeR's too) and the other
   // shortcuts, by their name in the app's language or in English, with where they live and
@@ -24881,7 +25036,10 @@
     const found = [];
     const add = (item, place) => {
       if (!item || item.submenu || item === searchItem || item.mouse !== undefined) return;
-      found.push({ item, place, name: menuLabel(item), english: item.label, keys: item.keys ? keyLabel(item.keys) : item.shownKeys ? item.shownKeys() : "" });
+      const entry = { item, place, name: menuLabel(item), english: item.label, keys: item.keys ? keyLabel(item.keys) : item.shownKeys ? item.shownKeys() : "" };
+      if (item.label === "Settings…") entry.aliases = settingsAliases.split("|");
+      if (item.label === "Keyboard Shortcuts") entry.context = [place, T("Settings"), "Settings", settingsAliases].join("|");
+      found.push(entry);
     };
     TOOL_ITEMS.forEach((item) => add(item, T("Tools")));
     MENUS.forEach(([menu, items]) => items.forEach((item) => {
@@ -24891,6 +25049,7 @@
     MORE_ITEMS.forEach((item) => add(item, T("Colours and brush")));
     LAYER_AND_TEXT_ITEMS.forEach((item) => add(item, T("Layers and text")));
     ACTION_ITEMS.forEach((item) => add(item, T("Actions")));
+    found.push(...settingsEntries(settingsFields()));
     return found;
   };
   // The names that start with what is typed first, then those with a word that does, then the
@@ -24901,10 +25060,19 @@
     const whole = folded(query);
     const startsAWord = (text) => text.toLowerCase().split(/[\s›:…/(),.-]+/).some((word) => folded(word).startsWith(words[0]));
     return commands.map((entry, index) => {
-      const names = `${folded(entry.name)}|${folded(entry.english)}`;
-      // The menu's name only narrows down: "mask delete", not "brush" for the brush's colours
-      if (!words.some((word) => names.includes(word)) || !words.every((word) => names.includes(word) || folded(entry.place).includes(word))) return null;
-      const rank = folded(entry.name).startsWith(whole) || folded(entry.english).startsWith(whole) ? 0 : startsAWord(entry.name) || startsAWord(entry.english) ? 1 : words.every((word) => names.includes(word)) ? 2 : 3;
+      const names = [entry.name, entry.english, ...(entry.aliases || [])].map(folded);
+      const inName = (word) => names.some((name) => name.includes(word));
+      let rank;
+      if (words.every(inName)) {
+        rank = names.some((name) => name.startsWith(whole)) ? 0 : startsAWord(entry.name) || startsAWord(entry.english) ? 1 : 2;
+      } else {
+        // A section can narrow the search. Option names and hints come after actual labels.
+        const place = folded(entry.context || entry.place);
+        const extra = entry.keywords && folded(entry.keywords);
+        const inHint = (word) => extra && word.length > 1 && extra.includes(word);
+        if (!words.some((word) => inName(word) || inHint(word)) || !words.every((word) => inName(word) || place.includes(word) || inHint(word))) return null;
+        rank = words.some(inName) && words.every((word) => inName(word) || place.includes(word)) ? 3 : 4;
+      }
       return { entry, rank, index };
     }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.index - b.index).map(({ entry }) => entry);
   };
@@ -24919,36 +25087,26 @@
     if (back && back.isConnected && back !== document.body && !back.closest(".menu") && !(back === ui.editor && ui.editor.hidden)) back.focus({ preventScroll: true });
     else ui.stage.focus({ preventScroll: true });
   };
-  const openSearch = () => {
-    if (searchBox) {
-      searchBox.field.select();
-      return;
-    }
-    if (ui.modal.open || ui.layerStyle || panelModal()) return;
-    closeMenus();
-    closeContextMenu();
-    const commands = searchCommands();
-    const box = document.createElement("div");
-    box.className = "font-menu search";
-    if (lang === "ar") box.dir = "rtl";
+  // The dialog keeps its draft while the same keyboard picker navigates between panes.
+  const searchPicker = (commands, placeholder, run, inline = false) => {
+    const listId = inline ? "settings-list" : "search-list";
     const field = document.createElement("input");
-    field.type = "text";
-    field.className = "font-menu__search";
-    field.placeholder = T("Search tools and commands…");
-    field.setAttribute("aria-label", T("Search tools and commands…"));
+    field.type = inline ? "search" : "text";
+    field.placeholder = placeholder;
+    field.setAttribute("aria-label", placeholder);
     field.setAttribute("role", "combobox");
-    field.setAttribute("aria-controls", "search-list");
+    field.setAttribute("aria-controls", listId);
     field.setAttribute("aria-expanded", "false");
     field.autocomplete = "off";
     field.spellcheck = false;
     const list = document.createElement("ul");
     list.className = "font-menu__list search__list";
-    list.id = "search-list";
+    list.id = listId;
     list.setAttribute("role", "listbox");
-    box.append(field, list);
+
     let shown = [];
     let at = -1;
-    const usable = (entry) => !entry.item.enabled || entry.item.enabled();
+    const usable = (entry) => !entry.item?.enabled || entry.item.enabled();
     const mark = (index) => {
       at = index;
       Array.from(list.children).forEach((row, n) => {
@@ -24961,21 +25119,14 @@
         row.scrollIntoView({ block: "nearest" });
       } else field.removeAttribute("aria-activedescendant");
     };
-    const run = (entry) => {
-      if (!usable(entry)) return;
-      closeSearch(true);
-      if (entry.item.virtual) {
-        countUse(entry.item, "search");
-        entry.item.action();
-      } else runMenuItem(entry.item, "search");
-    };
     const render = () => {
       list.textContent = "";
+      list.scrollTop = 0;
       shown = searchMatches(commands, field.value).slice(0, 60);
       shown.forEach((entry, n) => {
         const row = document.createElement("li");
         row.className = "search__item";
-        row.id = `search-item-${n}`;
+        row.id = `${listId}-item-${n}`;
         row.setAttribute("role", "option");
         const on = usable(entry);
         if (!on) {
@@ -24984,7 +25135,7 @@
         }
         const name = document.createElement("span");
         name.className = "search__name";
-        name.textContent = `${entry.item.check ? (entry.item.check() ? "✓ " : "   ") : ""}${entry.name}`;
+        name.textContent = `${entry.item?.check ? (entry.item.check() ? "✓ " : "   ") : ""}${entry.name}`;
         const place = document.createElement("span");
         place.className = "search__place";
         place.textContent = entry.place;
@@ -24997,7 +25148,7 @@
         // The field keeps the focus
         row.addEventListener("pointerdown", (event) => event.preventDefault());
         row.addEventListener("pointermove", () => { if (on && at !== n) mark(n); });
-        row.addEventListener("click", () => run(entry));
+        row.addEventListener("click", () => { if (usable(entry)) run(entry); });
         list.appendChild(row);
       });
       if (field.value.trim() && !shown.length) {
@@ -25009,8 +25160,14 @@
       field.setAttribute("aria-expanded", String(shown.length > 0));
       mark(shown.findIndex(usable));
     };
+    const clear = () => {
+      if (!field.value) return;
+      field.value = "";
+      render();
+    };
     field.addEventListener("input", render);
     field.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
@@ -25021,12 +25178,51 @@
       } else if (event.key === "Enter") {
         event.preventDefault();
         event.stopPropagation();
-        if (shown[at]) run(shown[at]);
-      } else if (event.key === "Escape") {
+        if (shown[at] && usable(shown[at])) run(shown[at]);
+      } else if (event.key === "Escape" && (!inline || field.value)) {
         event.preventDefault();
         event.stopPropagation();
-        closeSearch(true);
-      } else if (event.key === "Tab") event.preventDefault();
+        if (inline) clear();
+        else closeSearch(true);
+      } else if (event.key === "Tab") {
+        if (inline) clear();
+        else event.preventDefault();
+      }
+    });
+    return { field, list, render, clear };
+  };
+  const openSearch = () => {
+    if (searchBox) {
+      searchBox.field.select();
+      return;
+    }
+    if (ui.modal.open || ui.layerStyle || panelModal()) return;
+    closeMenus();
+    closeContextMenu();
+    const commands = searchCommands();
+    const box = document.createElement("div");
+    box.className = "font-menu search";
+    if (lang === "ar") box.dir = "rtl";
+    const run = (entry) => {
+      closeSearch(true);
+      if (entry.tab) {
+        commitTransform();
+        if (entry.tab === "panel") openTypeRSettings(entry.id);
+        else showSettings(entry.tab, entry);
+      } else if (entry.item.virtual) {
+        countUse(entry.item, "search");
+        entry.item.action();
+      } else runMenuItem(entry.item, "search");
+    };
+    const { field, list, render } = searchPicker(commands, T("Search tools, commands and settings…"), run);
+    field.className = "font-menu__search";
+    box.append(field, list);
+    // Don't wait for the desktop bridge before accepting keystrokes.
+    if (window.TypeRDesktop) desktopSettings().then((available) => {
+      if (searchBox?.field !== field) return;
+      const added = settingsEntries(settingsFields(available)).filter(({ id }) => id === "discord" || id === "autoUpdates");
+      commands.push(...added);
+      if (added.length && field.value) render();
     });
     const outside = (event) => {
       if (!box.contains(event.target)) closeSearch(false);

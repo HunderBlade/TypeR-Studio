@@ -648,6 +648,10 @@ html.touch .settings__nav .settings__title { display: block; margin: 0; }
 html.touch .settings__nav select { flex: 1; width: 0; height: 44px; color: var(--strong); background: var(--ui); border-radius: 9px; text-overflow: ellipsis; }
 html.touch .settings__pane { grid-template-columns: minmax(0, 1fr); padding: 12px; overscroll-behavior: contain; overflow-wrap: anywhere; scroll-padding: 14px; }
 html.touch .settings__heading { display: none; }
+html.touch .settings__search { margin: 10px 12px 0; }
+html.touch .modal--settings .modal__body .settings__search input[type="search"] { height: 40px; }
+html.touch .settings__search svg { top: 12px; }
+html.touch .settings__main .search__item { min-height: 44px; }
 html.touch .settings__pane .set__card { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; border-radius: 12px; }
 html.touch .settings__pane .set__row:not(:has(.set__switch)), html.touch .settings__pane .set__card--fields label { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 html.touch .settings__pane .set__row:has(.set__switch) { gap: 12px; grid-template-columns: minmax(0, 1fr) auto; }

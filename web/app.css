@@ -1372,7 +1372,17 @@ body.is-dragging-tool, body.is-dragging-tool * { cursor: grabbing !important; }
 .settings__nav button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .modal__body .settings__group { margin: 16px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .settings__nav .settings__arrow { margin-left: auto; padding-left: 8px; opacity: 0.6; }
-.settings__main { position: relative; min-width: 0; min-height: 0; }
+.settings__main { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.settings__search { position: relative; margin: 16px 22px 0; }
+.settings__search svg { position: absolute; inset-inline-start: 10px; top: 9px; width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 1.8; pointer-events: none; }
+.modal--settings .modal__body .settings__search input[type="search"] { width: 100%; height: 34px; padding-inline-start: 32px; border-radius: 7px; background: var(--ui-darker); }
+.modal__body .settings__trail:not(:empty) { margin-top: 8px; color: var(--blue-text); font-size: 12px; }
+.modal__body .settings__main .search__list { max-height: none; margin: 8px 12px; padding: 0; overscroll-behavior: contain; }
+.settings__main .search__list:not(:empty) ~ .settings__pane { display: none; }
+.settings__main .search__item { min-height: 36px; border-radius: 6px; cursor: pointer; }
+.settings__main .search__name { white-space: normal; overflow-wrap: anywhere; }
+.settings__pane .is-found { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 5px; animation: setting-found 2.4s ease-out forwards; }
+@keyframes setting-found { 0%, 60% { outline-color: var(--blue); } 100% { outline-color: transparent; } }
 .settings__pane { display: grid; align-content: start; gap: 10px; height: 100%; box-sizing: border-box; padding: 20px 22px 24px; overflow-y: auto; }
 .modal__body .settings__heading { margin: 0 0 2px; font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
 .modal--settings .modal__body .modal__hint { margin: 0; line-height: 1.4; }
