@@ -1,0 +1,15 @@
+{
+  "name": "typer-vencord-build",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs",
+    "test:studio": "node test-studio.mjs"
+  },
+  "devDependencies": {
+    "@jsprismarine/leveldb": "0.28.0",
+    "archive-wasm": "2.1.0",
+    "esbuild": "0.27.4"
+  },
+  "type": "module"
+}
