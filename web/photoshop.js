@@ -19718,12 +19718,10 @@
     }
     lt.textStyleRange = ranges.length ? ranges : [{ from: 0, to: clean.length, textStyle: base }];
     lt.paragraphStyleRange = [{ from: 0, to: clean.length, paragraphStyle: Object.assign({ alignment: "center", autoLeadingPercentage: 1.2 }, lt.paragraphStyleRange && lt.paragraphStyleRange[0] && lt.paragraphStyleRange[0].paragraphStyle) }];
-    // A vertical text stays vertical, and so does the text made from a vertical style (the
-    // panel's styles keep a text's orientation without its shape). Any other style follows
-    // the Type tool, as a text typed does: the panel's styles all say horizontal, whether
-    // it was chosen or not.
+    // Existing layers keep their shape. Only styles without an orientation inherit the Type tool's.
     const says = source.layerText || {};
-    const vertical = says.textShape ? verticalOf(says) : says.orientation === "vertical" || app.textDefaults.orientation === "vertical";
+    const orientation = says.orientation === "horizontal" || says.orientation === "vertical" ? says.orientation : app.textDefaults.orientation;
+    const vertical = says.textShape ? verticalOf(says) : orientation === "vertical";
     lt.textShape = [{ textType: "point", orientation: vertical ? "vertical" : "horizontal" }];
     delete lt.orientation;
     return params;
@@ -20667,7 +20665,7 @@
         }
       }
       if (!data || !data.trigger || data.trigger.source !== "rectangle") result.rawPath = ringsToPath(read.rings);
-      // New text is vertical here when the Type tool is: the panel fits it in columns
+      // The panel uses this default only for styles without an orientation.
       if (app.textDefaults.orientation === "vertical") result.vertical = true;
       return JSON.stringify(result);
     },
