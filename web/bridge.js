@@ -537,6 +537,17 @@
   // chapter it opens is the one the pager, Page Down / Page Up and Flow go through, its first
   // page opened. The app then gives the pages to this button (pagesFromApp, below). The same
   // button, lit, unlinks them.
+  // The panel is an iframe. Capture dropped archives before its file inputs
+  // consume the drop and while the browser can still grant a writable handle.
+  window.addEventListener("dragover", (event) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  }, true);
+  window.addEventListener("drop", (event) => {
+    if (!Array.from(event.dataTransfer?.files || []).some((file) => /\.(zip|rar)$/i.test(file.name))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.parent.TypeRApp.dropArchives(event);
+  }, true);
   let fromApp = false;
   const psdSync = {};
   document.addEventListener("change", (event) => {

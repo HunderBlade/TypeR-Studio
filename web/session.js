@@ -282,7 +282,10 @@
       name: doc.name,
       path: doc.path,
       stamp: doc.stamp,
-      handle: doc.handle,
+      // Archive page readers live only for this session. Keep the document
+      // itself recoverable even though its reader cannot go into IndexedDB.
+      handle: doc.handle?.archive ? null : doc.handle,
+      archiveId: doc.handle?.archive?.id,
       width: doc.width,
       height: doc.height,
       resolution: doc.resolution,
@@ -614,6 +617,7 @@
         keep.package = record.package || null;
         await window.TypeRFonts.ready(fontsOf(record));
         const doc = ops.restoreDoc(record, record === first);
+        if (record.archiveId) doc.archiveId = record.archiveId;
         rank.set(doc, place.get(record.uid));
         kept.set(doc, keep);
         app.docs.sort((a, b) => (rank.has(a) ? rank.get(a) : Infinity) - (rank.has(b) ? rank.get(b) : Infinity));

@@ -16,12 +16,12 @@
 
   const inflate = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
 
-  const zipEntries = (buffer) => {
+  const zipEntries = (buffer, preserve = false) => {
     const view = new DataView(buffer);
     const bytes = new Uint8Array(buffer);
     let end = -1;
     for (let at = buffer.byteLength - 22; at >= Math.max(0, buffer.byteLength - 22 - 65535); at--) {
-      if (view.getUint32(at, true) === 0x06054b50) {
+      if (view.getUint32(at, true) === 0x06054b50 && (!preserve || at + 22 + view.getUint16(at + 20, true) === bytes.length)) {
         end = at;
         break;
       }
@@ -29,11 +29,14 @@
     if (end < 0) throw new Error("not a zip file");
     const count = view.getUint16(end + 10, true);
     if (count > MAX_ENTRIES) throw new Error("too many files in the archive");
-    const names = new TextDecoder();
+    const names = new TextDecoder("utf-8", { fatal: preserve });
     const entries = [];
     let total = 0;
     let at = view.getUint32(end + 16, true);
+    const directory = at;
+    if (preserve && (view.getUint32(end + 4, true) || view.getUint16(end + 8, true) !== count || directory + view.getUint32(end + 12, true) !== end)) throw new Error("unsupported ZIP");
     for (let i = 0; i < count; i++) {
+      const header = at;
       if (view.getUint32(at, true) !== 0x02014b50) throw new Error("damaged zip file");
       const nameLength = view.getUint16(at + 28, true);
       const entry = {
@@ -46,14 +49,56 @@
       at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
       total += entry.size;
       if (entry.size > MAX_ENTRY || total > MAX_TOTAL) throw new Error("the archive is too large");
-      if (!entry.name.endsWith("/")) entries.push(entry);
+      if (preserve) {
+        if (view.getUint16(header + 8, true) & 1 || view.getUint16(header + 34, true) || view.getUint32(entry.local, true) !== 0x04034b50) throw new Error("unsupported ZIP entry");
+        entry.central = bytes.subarray(header, at);
+        entry.crc = view.getUint32(header + 16, true);
+      }
+      if (preserve || !entry.name.endsWith("/")) entries.push(entry);
+    }
+    // A chapter save copies untouched local records verbatim, including data descriptors,
+    // extra fields, directories and comments. Only their directory offsets move.
+    if (preserve) {
+      if (at !== end) throw new Error("damaged ZIP directory");
+      let next = directory;
+      for (const entry of entries.slice().sort((a, b) => b.local - a.local)) {
+        const start = entry.local + 30 + view.getUint16(entry.local + 26, true) + view.getUint16(entry.local + 28, true);
+        if (start + entry.packed > next) throw new Error("damaged ZIP entry");
+        entry.raw = bytes.subarray(entry.local, next);
+        next = entry.local;
+      }
+      if (next !== 0) throw new Error("unsupported ZIP prefix");
     }
     return {
       entries,
-      read(entry) {
+      comment: bytes.subarray(end + 22),
+      async read(entry) {
         const start = entry.local + 30 + view.getUint16(entry.local + 26, true) + view.getUint16(entry.local + 28, true);
         const data = bytes.subarray(start, start + entry.packed);
-        if (entry.method === 0) return Promise.resolve(data.slice().buffer);
+        if (preserve) {
+          if (entry.method !== 0 && entry.method !== 8) throw new Error("unsupported ZIP compression");
+          let plain = data;
+          if (entry.method === 8) {
+            plain = new Uint8Array(entry.size);
+            let written = 0;
+            const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+            const reader = stream.getReader();
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (written + value.length > plain.length) {
+                await reader.cancel();
+                throw new Error("invalid ZIP size");
+              }
+              plain.set(value, written);
+              written += value.length;
+            }
+            if (written !== entry.size) throw new Error("truncated ZIP entry");
+          }
+          if (plain.length !== entry.size || crc32(plain) !== entry.crc) throw new Error("damaged ZIP entry");
+          return plain;
+        }
+        if (entry.method === 0) return data.slice().buffer;
         if (entry.method === 8) return inflate(data);
         return Promise.reject(new Error("unsupported compression"));
       },
@@ -74,7 +119,7 @@
   };
 
   // The same archive TypeR writes in Photoshop: { name, data } entries, as a Blob
-  const writeArchive = async (entries) => {
+  const writeArchive = async (entries, comment = new Uint8Array()) => {
     const parts = [];
     const central = [];
     let offset = 0;
@@ -82,7 +127,16 @@
     const time = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
     const day = (Math.max(now.getFullYear() - 1980, 0) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
     for (const entry of entries) {
+      if (entry.raw) {
+        const header = entry.central.slice();
+        new DataView(header.buffer).setUint32(42, offset, true);
+        central.push(header);
+        parts.push(entry.raw);
+        offset += entry.raw.byteLength;
+        continue;
+      }
       const name = new TextEncoder().encode(entry.name);
+      if (name.length > 65535) throw new Error("ZIP name too long");
       const crc = crc32(entry.data);
       // A file that must stay as it is, as an .idml's mimetype
       let packed = entry.store ? entry.data : await deflate(entry.data);
@@ -117,7 +171,8 @@
     end.setUint16(10, entries.length, true);
     end.setUint32(12, central.reduce((size, part) => size + part.byteLength, 0), true);
     end.setUint32(16, offset, true);
-    return new Blob([...parts, ...central, end]);
+    end.setUint16(20, comment.length, true);
+    return new Blob([...parts, ...central, end, comment]);
   };
 
   const baseName = (name) => name.split(/[\\/]/).pop();
@@ -622,5 +677,5 @@
     return active === "default" ? `${ROOT}/storage` : `${ROOT}/storage_profile_${active}`;
   };
 
-  window.TypeRKit = { readArchive, writeArchive, zipEntries, validate, mergeInto, keeps, loadFiles, read, keep, forget, storedPaths, activeStoragePath, freshStorage, freshTouchStorage, ROOT, report: () => report, emptied, bringBack, dropCopies, elsewhere: () => elsewhere, inFront };
+  window.TypeRKit = { crc32, MAX_ENTRY, MAX_TOTAL, MAX_ENTRIES, readArchive, writeArchive, zipEntries, validate, mergeInto, keeps, loadFiles, read, keep, forget, storedPaths, activeStoragePath, freshStorage, freshTouchStorage, ROOT, report: () => report, emptied, bringBack, dropCopies, elsewhere: () => elsewhere, inFront };
 })();

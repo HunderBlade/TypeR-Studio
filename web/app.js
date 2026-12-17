@@ -9429,6 +9429,7 @@
   // it was opened from (`dir`: the folders down to it). Null when the browser gave no way to
   // write there (pages picked one by one, a browser without folders).
   const batchSaveTarget = async (ref) => {
+    if (ref.handle?.archive) return ref.handle.archive.target ? { handle: ref.handle.archive.target } : null;
     if (!ref.handle || ref.handle.kind !== "file") return null;
     let folder = null;
     let dir = null;
@@ -9470,6 +9471,7 @@
   const saveBatchPage = async (page, { asked = null, quiet = false } = {}) => {
     const { doc, ref } = page;
     if (savingDocs.has(doc)) return false;
+    if (doc.handle?.archive && !page.output) return save(doc, { automatic: true, asked, quiet });
     let handle = null;
     let built = null;
     const going = (async () => {
@@ -16064,7 +16066,9 @@
   const PAGE_TYPES = [{ description: "Photoshop, TIFF, PNG, JPEG, WebP", accept: { "image/vnd.adobe.photoshop": [".psd", ".psb"], "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/webp": [".webp"], "image/tiff": [".tif", ".tiff"] } }];
   const PAGE_ACCEPT = Object.values(PAGE_TYPES[0].accept).flat().join(",");
   const IS_PICTURE = /^image\/(png|jpeg|webp|tiff)$/;
-  const OPEN_TYPES = [{ description: "Photoshop, InDesign, TIFF, PNG, JPEG, WebP", accept: { ...PAGE_TYPES[0].accept, "application/vnd.adobe.indesign-idml-package": [".idml"], "application/x-indesign": [".indd", ".indt"], "application/octet-stream": [".atn", ".asl", ".sut", ".clip"] } }];
+  const ARCHIVE = /\.(zip|rar)$/i;
+  const CHAPTER_TYPES = [{ description: PAGE_TYPES[0].description + ", ZIP, RAR", accept: { ...PAGE_TYPES[0].accept, "application/zip": [".zip"], "application/vnd.rar": [".rar"] } }];
+  const OPEN_TYPES = [{ description: "Photoshop, InDesign, TIFF, PNG, JPEG, WebP, ZIP, RAR", accept: { ...CHAPTER_TYPES[0].accept, "application/vnd.adobe.indesign-idml-package": [".idml"], "application/x-indesign": [".indd", ".indt"], "application/octet-stream": [".atn", ".asl", ".sut", ".clip"] } }];
   const InDesign = window.TypeRInDesign;
 
   const tooLargeText = (width, height) => fill(IN_APP ? T("This page is too large for this device: {width} × {height} px.") : T("This page is too large for this browser: {width} × {height} px."), { width, height });
@@ -16080,6 +16084,32 @@
   const OPENABLE = /\.(psd|psb|idml|indd|indt|png|jpe?g|webp|tiff?)$/i;
   // What Batch Save reads: pictures, one page each
   const PAGE_FILES = /\.(psd|psb|png|jpe?g|webp|tiff?)$/i;
+
+  // The regular Open picker, the chapter picker and drops all come through here.
+  // Non-page ZIPs still belong to the style importer or the brush library.
+  const isArchive = (entry) => ARCHIVE.test((entry.file || entry).name);
+  const openArchive = async (entry) => {
+    const file = entry.file || entry;
+    working(fill(T("Opening {name}…"), { name: file.name }));
+    try {
+      await nextPaint();
+      const book = await window.TypeRChapterArchive.open(file, entry.handle, PAGE_FILES);
+      working(null);
+      if (book.entries) {
+        await openChapter(book.entries);
+        if (book.archive.target?.kind === "file") Recent.add([book.archive.target]).then(renderStartRecent);
+      } else if (/\.zip$/i.test(file.name) && book.names.some((name) => /\.(sut|clip|7z)$/i.test(name))) {
+        window.TypeRLibrary?.importFiles([entry]);
+      } else if (/\.zip$/i.test(file.name) && book.names.some((name) => /\.(json|ttf|otf|ttc|otc|woff2?)$/i.test(name))) {
+        await importKits([file]);
+      } else toast(T("There is no PSD, TIFF, PNG, JPEG or WebP in this folder."));
+    } catch (error) {
+      console.warn("TypeR Studio: archive", error);
+      toast(fill(T("{name} can't be read: {error}"), { name: file.name, error: T("The archive is damaged, too large or unsupported.") }), true);
+    } finally {
+      working(null);
+    }
+  };
 
   // The tab that already holds this file on disk, or null. Its handle tells, not its name: every
   // chapter has its 01.psd
@@ -16132,9 +16162,12 @@
   // `quiet`: without the notice over the page (Flow, which says it on the page itself)
   const openFiles = async (entries, quiet = false) => {
     if (!settleTransform()) return;
-    const inOrder = Array.from(entries).sort((a, b) => NATURAL_ORDER.compare((a.file || a).name, (b.file || b).name));
+    const list = Array.from(entries);
+    for (const entry of list.filter(isArchive)) await openArchive(entry);
+    const inOrder = list.filter((entry) => !isArchive(entry)).sort((a, b) => NATURAL_ORDER.compare((a.file || a).name, (b.file || b).name));
     const opened = [];
     const unreadable = [];
+    if (!inOrder.length) return;
     // Clip Studio Paint's brushes and materials, and the archives they come in, go to the
     // Library panel (library.js), all at once
     const forLibrary = window.TypeRLibrary ? inOrder.filter((entry) => window.TypeRLibrary.takes((entry.file || entry).name)) : [];
@@ -16534,13 +16567,13 @@
       input.multiple = true;
       // iOS greys out the PSDs as soon as there's a filter (see touch.js): what can't be opened
       // is refused once picked
-      if (!Shell.touch) input.accept = PAGE_ACCEPT;
+      if (!Shell.touch) input.accept = PAGE_ACCEPT + ",.zip,.rar";
       input.addEventListener("change", () => openChapter(Array.from(input.files)));
       input.click();
       return;
     }
     try {
-      const handles = await pickIn("showOpenFilePicker", { id: "typer-open-pages", multiple: true, types: PAGE_TYPES });
+      const handles = await pickIn("showOpenFilePicker", { id: "typer-open-pages", multiple: true, types: CHAPTER_TYPES });
       await openChapter(await chapterEntries(handles));
     } catch (error) {
       if (error.name !== "AbortError") toast(fill(T("{name} can't be read: {error}"), { name: T("Open a Chapter…"), error: error.message || error }), true);
@@ -16549,8 +16582,8 @@
   const openPages = async (useFolder) => {
     const answer = await dialog({
       title: T("Open a Chapter"),
-      body: T("Pick the pages you want, or a whole folder. They open one at a time, in the order of their names."),
-      ok: T("Choose Pages…"),
+      body: T("Choose pages, a ZIP or RAR archive, or a folder. Save writes PSDs back into the archive."),
+      ok: T("Pages or Archive…"),
       also: T("Choose a Folder…"),
     });
     if (!answer) return;
@@ -17296,21 +17329,23 @@
     // Another chapter's pages bear the same names (01.psd, 02.psd…): an open document is one of
     // these pages only if it is that very file. Any other is set aside, a document apart, and the
     // page reads its own file.
-    if (!switching && pages.length > 1) {
+    const hasChapter = pages.length > 1 || (pages.length === 1 && (workFolderOpen || Boolean(pages[0].handle?.archive)));
+    if (!switching && hasChapter) {
       pages.forEach((page) => {
         const key = pageKey(page);
         const stamp = ops.fileStamp(page.file);
         const named = app.docs.filter((doc) => ops.sharedPath(doc.path) === key);
-        const same = named.find((doc) => doc.path === key && (!doc.stamp || doc.stamp === stamp)) || named.find((doc) => doc.stamp === stamp) || null;
+        const same = page.handle?.archive ? named.find((doc) => doc.handle === page.handle) :
+          named.find((doc) => doc.path === key && (!doc.stamp || doc.stamp === stamp)) || named.find((doc) => doc.stamp === stamp) || null;
         named.forEach((doc) => {
           if (doc !== same) ops.setAside(doc);
         });
-        ops.registerFile(page.file);
+        if (!page.handle?.archive) ops.registerFile(page.file);
         if (same) same.path = key;
       });
     }
     const had = Boolean(chapter);
-    chapter = pages.length > 1 || (workFolderOpen && pages.length === 1) ? { pages, at: 0 } : null;
+    chapter = hasChapter ? { pages, at: 0 } : null;
     if (switching && chapter && pageOf(app.doc) >= 0) chapter.at = pageOf(app.doc);
     if (Flow) Flow.pagesChanged(true);
     renderStatus();
@@ -17388,8 +17423,13 @@
     clearTimeout(keepingChapter);
     const pages = chapter ? chapter.pages.filter((page) => page.handle && page.handle.kind === "file") : [];
     const { at, output } = chapter || {};
+    const archive = chapter?.pages[0]?.handle?.archive;
     keepingChapter = setTimeout(() => {
-      folderStore("readwrite", (store) => (pages.length > 1 ? store.put({ at, output, pages: pages.map((page) => ({ name: page.file.name, handle: page.handle })) }, "chapter") : store.delete("chapter")))
+      folderStore("readwrite", (store) => {
+        if (archive?.target) return store.put({ at, archive: archive.target, stamp: archive.stamp, id: archive.id }, "chapter");
+        if (pages.length > 1) return store.put({ at, output, pages: pages.map((page) => ({ name: page.file.name, handle: page.handle })) }, "chapter");
+        return store.delete("chapter");
+      })
         .catch((error) => console.warn("TypeR web: the chapter can't be kept", error));
     }, 300);
   }
@@ -17461,7 +17501,26 @@
   };
   const restoreChapter = async () => {
     const kept = await keptChapter;
-    if (chapterChosen || !kept || !Array.isArray(kept.pages)) return;
+    if (chapterChosen || !kept) return;
+    if (kept.archive) {
+      // Only a matching document from this session can write to the archive.
+      // An external edit while Studio was closed leaves restored tabs detached.
+      const handle = kept.archive;
+      if (handle.queryPermission && await handle.queryPermission({ mode: "read" }) !== "granted") return;
+      const file = await handle.getFile();
+      if (ops.fileStamp(file) !== kept.stamp || chapterChosen) return;
+      const book = await window.TypeRChapterArchive.open(file, handle, PAGE_FILES, kept.id);
+      if (chapterChosen || chapter || !book.entries) return;
+      for (const doc of app.docs) {
+        if (doc.handle || doc.archiveId !== kept.id) continue;
+        const entry = book.entries.find((item) => pageKey(item) === doc.path);
+        if (entry) doc.handle = entry.handle;
+      }
+      setPages(book.entries, false, true);
+      if (chapter) chapter.at = pageOf(app.doc) >= 0 ? pageOf(app.doc) : Math.min(kept.at || 0, chapter.pages.length - 1);
+      return;
+    }
+    if (!Array.isArray(kept.pages)) return;
     const entries = [];
     // Keep unavailable files in their original slots. Reading a native handle
     // materialises the entire PSD, so defer it until a page is actually used.
@@ -17518,8 +17577,13 @@
   // A folder is a chapter: its pages wait in the pager, the first one opens. What isn't a page
   // (an InDesign file) opens as before.
   const openChapter = async (entries) => {
+    if (entries.some(isArchive)) {
+      for (const entry of entries.filter(isArchive)) await openArchive(entry);
+      entries = entries.filter((entry) => !isArchive(entry));
+      if (!entries.length) return;
+    }
     const isPage = (entry) => PAGE_FILES.test((entry.file || entry).name);
-    if (entries.filter(isPage).length < 2) {
+    if (entries.filter(isPage).length < 2 && !entries[0]?.handle?.archive) {
       await openFiles(entries);
       return;
     }
@@ -18162,7 +18226,7 @@
   const saveAsNow = async (doc, { block = false } = {}) => {
     if (!ui.editor.hidden) endEdit();
     if (doc.idml) return saveInDesign(doc, true);
-    const name = psdName(doc);
+    const name = psdName(doc).split("/").pop();
     let savedId;
     let copyOnly = false;
     try {
@@ -18320,9 +18384,53 @@
     return true;
   };
 
-  const saveNow = async (doc, { block = false } = {}) => {
-    if (!ui.editor.hidden) endEdit();
+  const saveArchive = async (doc, { block, automatic, asked, quiet }) => {
+    const page = doc.handle;
+    const { archive } = page;
+    const ref = chapter?.pages.find((item) => item.handle === page);
+    const target = archive.target;
+    const ask = !automatic || (asked && !asked.has(target));
+    if (ask && asked) asked.add(target);
+    const copy = !target || !await writable(target, ask);
+    // Never start a download on a page switch. Leave the dirty tab open.
+    if (copy && automatic) return false;
+    const note = savingNote(doc, block);
+    try {
+      const name = /\.ps[db]$/i.test(doc.name) ? doc.name : psdName(doc);
+      const built = await buildPsd(doc, name);
+      const handle = await archive.save(page, name, built.blob, copy ? (blob, name) => shareOrDownload([{ blob, name }]) : null);
+      const file = await handle.getFile();
+      doc.name = name;
+      doc.handle = handle;
+      ops.fileWritten(doc, file);
+      if (ref) {
+        Object.assign(ref, { file, handle, saved: true });
+        if (chapter?.pages.includes(ref)) {
+          if (name !== page.name) linkPages();
+          else keepChapter();
+        }
+      }
+      ops.markSaved(doc, built.savedId);
+      renderStatus();
+      renderTabs();
+      if (copy) toast(fill(T("A copy was downloaded: {name}. This browser can't save over the original file."), { name: archive.name }), true);
+      else if (!quiet) toast(fill(T("Saved {name}."), { name: archive.name }));
+      return true;
+    } catch (error) {
+      if (error.name !== "AbortError" && !quiet) {
+        const reason = error.cause === "changed" ? T("The archive changed on disk. Reopen it or use Save As.") : whyNot(error);
+        toast(fill(T("Could not save: {error}"), { error: reason }), true);
+      }
+      return false;
+    } finally {
+      note.done();
+    }
+  };
+
+  const saveNow = async (doc, { block = false, automatic, asked, quiet } = {}) => {
+    if (!automatic && !ui.editor.hidden) endEdit();
     if (doc.idml) return saveInDesign(doc, false);
+    if (doc.handle?.archive) return saveArchive(doc, { block, automatic, asked, quiet });
     if (!doc.handle && doc.home) return saveHome(doc, { block });
     if (doc.handle && /\.ps[db]$/i.test(doc.name)) {
       try {
@@ -18380,7 +18488,7 @@
     if (!left || !doc || left === doc || pageOf(left) < 0 || pageOf(doc) < 0) return;
     if (Shell.touch && app.docs.includes(left)) window.TypeRTouch?.leaving(left, chapter.pages[pageOf(left)]);
     if (!app.docs.includes(left) || !PS.isDirty(left) || savingDocs.has(left)) return;
-    if (!Shell.touch) {
+    if (!Shell.touch || left.handle?.archive) {
       if (left.idml || left.home) return;
       const ref = chapter.pages[pageOf(left)];
       saveBatchPage({ doc: left, ref }, { asked: leftAsked, quiet: true }).then((saved) => {
@@ -26009,11 +26117,13 @@
     if (fonts.length) {
       sayFonts(await Fonts.addFiles(fonts.map((entry) => entry.file)));
     }
-    const kits = entries.filter((entry) => /\.(zip|json)$/i.test(entry.file.name));
+    for (const entry of entries.filter(isArchive)) await openArchive(entry);
+    entries = entries.filter((entry) => !isArchive(entry));
+    const kits = entries.filter((entry) => /\.json$/i.test(entry.file.name));
     if (kits.length) importKits(kits.map((entry) => entry.file));
     const toolbar = entries.find((entry) => /\.tbr$/i.test(entry.file.name));
     if (toolbar) importToolbar(toolbar.file);
-    const pages = entries.filter((entry) => !/\.(ttf|otf|ttc|otc|woff2?|zip|json|tbr)$/i.test(entry.file.name));
+    const pages = entries.filter((entry) => !/\.(ttf|otf|ttc|otc|woff2?|json|tbr)$/i.test(entry.file.name));
     if (onPage && !folder && pages.length && app.doc === doc && pages.every((entry) => /\.ps[db]$/i.test(entry.file.name))) {
       droppedPlaces = { doc, entries: pages, at: placeAt, current: null };
       placeDropped(droppedPlaces);
@@ -26674,7 +26784,7 @@
   $("support").title = T("Support the project");
   $("support").setAttribute("aria-label", T("Support the project"));
   // Fingers have nothing to drop
-  $("start-text").textContent = Shell.touch ? T("Open a PSD, a PNG or a JPEG.") : T("Open or drop a PSD, a PNG or a JPEG.");
+  $("start-text").textContent = Shell.touch ? T("Open a PSD, PNG, JPEG, ZIP or RAR file.") : T("Open or drop a PSD, PNG, JPEG, ZIP or RAR file.");
   $("start-open").textContent = T("Open a file");
   $("start-new").textContent = T("New document");
   $("start-open").addEventListener("click", openDialog);
@@ -27027,6 +27137,10 @@
     across: () => Across,
     openDialog,
     openFiles,
+    dropArchives: async (event) => {
+      const dropped = await entriesFromDrop(event);
+      await openFiles(dropped.filter(isArchive));
+    },
     setPages,
     linkPages,
     switchWorkFolder,
