@@ -230,9 +230,10 @@
   })();
 
   const load = () => {
-    const out = { service: "google", keys: {}, models: {}, custom: {}, quality: {}, matchTones: true, oneGeneration: true, oneGenerationPrompt: "" };
+    const out = { enabled: true, service: "google", keys: {}, models: {}, custom: {}, quality: {}, matchTones: true, oneGeneration: true, oneGenerationPrompt: "" };
     try {
       const saved = JSON.parse(window.localStorage.getItem(STORE)) || {};
+      if (saved.enabled === false) out.enabled = false;
       if (SERVICES[saved.service]) out.service = saved.service;
       // The inside brought to the page's brightness: on unless turned off
       if (saved.matchTones === false) out.matchTones = false;
@@ -398,7 +399,7 @@
       // Nothing kept anyway
     }
   };
-  const ready = (settings) => accountState(settings.service) ? accountState(settings.service).connected : isLocal(settings.service) || Boolean((settings.keys[settings.service] || "").trim());
+  const ready = (settings) => settings.enabled !== false && (accountState(settings.service) ? accountState(settings.service).connected : isLocal(settings.service) || Boolean((settings.keys[settings.service] || "").trim()));
   // A local model takes no prompt: it redraws the selection from what surrounds it
   const takesPrompt = (settings) => !isLocal(settings.service) || isFlux(modelOf(settings));
   // The size a model draws at, when it's a fixed square: the area sent is chosen for it
@@ -635,6 +636,8 @@
   // The debug mode's run a picture is sent for, if any (see generative-debug.js): it hears the
   // model and the prompt sent, and how a failed generation ended
   const generate = async (request) => {
+    // A queued request may predate the change, including in another window.
+    if (!load().enabled || request.settings.enabled === false) throw new DOMException("Aborted", "AbortError");
     const run = window.TypeRGenDebug ? window.TypeRGenDebug.runOf(request.canvas) : null;
     if (!run) return produce(request, null);
     run.facts({ service: SERVICES[request.settings.service].name, model: modelOf(request.settings) });

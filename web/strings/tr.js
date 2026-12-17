@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "Vektör Maskesi",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "Vektör maskesi. Shift + tıklama: devre dışı bırak. Alt + tıklama: yalnızca maskeyi göster. Cmd + tıklama: seçim olarak yükle.",
     "{name} already has a mask. Replace it?": "{name} katmanının zaten bir maskesi var. Değiştirilsin mi?",
+    "Enable generative AI": "Üretken yapay zekâyı etkinleştir",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "Bu seçenek kapalıyken Üretken Dolgu kullanılamaz. Düz renkli arka planlardaki metinleri silmeye devam edebilirsiniz.",
     "Generative Fill": "Üretken Dolgu",
     "Generative Fill…": "Üretken Dolgu…",
     "Generative Fill settings": "Üretken Dolgu ayarları",

@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "벡터 마스크",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "벡터 마스크. Shift + 클릭: 사용 안 함. Alt + 클릭: 마스크만 표시. Cmd + 클릭: 선택 영역으로 불러오기.",
     "{name} already has a mask. Replace it?": "{name}에 이미 마스크가 있습니다. 바꾸시겠습니까?",
+    "Enable generative AI": "생성형 AI 사용",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "끄면 생성형 채우기를 사용할 수 없습니다. 단색 배경의 텍스트는 계속 지울 수 있습니다.",
     "Generative Fill": "생성형 채우기",
     "Generative Fill…": "생성형 채우기…",
     "Generative Fill settings": "생성형 채우기 설정",

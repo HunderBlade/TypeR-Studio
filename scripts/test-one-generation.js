@@ -150,6 +150,29 @@ async function main() {
     };
     const saveSettings = () => settings.locator(".modal__foot .btn--main").click();
     const done = () => page.waitForFunction(() => TypeRPhotoshop.app.doc.state.layers.some(layer => layer.paint?.some(op => op.t === "patch")));
+    const ai = settings.getByRole("checkbox", { name: /Enable generative AI/ });
+    await openSettings();
+    assert.equal(await ai.isChecked(), true);
+    await ai.uncheck();
+    assert.equal(await settings.locator(".gensettings select").first().isVisible(), false);
+    await saveSettings();
+    await button("Generative Fill").waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+Shift+g");
+    assert.equal(await page.evaluate(async () => {
+      const account = TypeRGenerative.load();
+      if (account.enabled || !account.oneGeneration || TypeRGenerative.ready(account)) return false;
+      try {
+        await TypeRGenerative.generate({ settings: { ...account, enabled: true } });
+      } catch (error) { return error.name === "AbortError"; }
+      return false;
+    }), true);
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    assert.equal(await page.getByRole("menuitem", { name: /Generative Fill|One Generation/ }).count(), 0);
+    await page.keyboard.press("Escape");
+    await openSettings();
+    assert.equal(await ai.isChecked(), false);
+    await ai.check();
+    await saveSettings();
     await button("Generative Fill").click();
     assert.equal(await toggle.isChecked(), true, "Gemini defaults to one generation per page");
     assert.match(await toggle.locator("..").getAttribute("title"), /Save credits/);
@@ -187,6 +210,20 @@ async function main() {
     });
     await button("Detect Text").click();
     await button("Remove Text").waitFor();
+    await openSettings();
+    await ai.uncheck();
+    await saveSettings();
+    await toggle.waitFor({ state: "hidden" });
+    assert.equal(await button("Remove Text").getAttribute("title"), "Only on Plain Backgrounds");
+    await page.evaluate(() => { TypeRApp.startTextBatch(TypeRPhotoshop.app.docs.slice(-2)); });
+    const plainBatch = page.locator("dialog.modal--tbatch");
+    await plainBatch.waitFor();
+    assert.deepEqual(await plainBatch.getByLabel("Text to remove").locator("option").allTextContents(), ["Only on Plain Backgrounds"]);
+    await plainBatch.getByRole("button", { name: "Cancel", exact: true }).click();
+    await openSettings();
+    await ai.check();
+    await saveSettings();
+    assert.equal(await page.evaluate(() => TypeRGenerative.load().oneGenerationPrompt), custom);
     assert.equal(await toggle.isChecked(), true);
     const left = () => page.evaluate(() => TypeRPhotoshop.app.doc.state.selection.bounds.left);
     assert.equal(await left(), 68, "3 px detection margin plus 3 px for One Generation");

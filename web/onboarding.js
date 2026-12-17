@@ -807,7 +807,7 @@
     },
     {
       id: "generative",
-      when: () => Boolean(window.TypeRGenerative),
+      when: () => Boolean(window.TypeRGenerative?.load().enabled),
       title: () => T("Generative Fill"),
       build(pane) {
         const Gen = window.TypeRGenerative;

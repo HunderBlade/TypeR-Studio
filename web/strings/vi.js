@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "Vector Mask",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "Vector mask. Shift + nhấp: tắt. Alt + nhấp: chỉ hiện mask. Cmd + nhấp: tải làm vùng chọn.",
     "{name} already has a mask. Replace it?": "{name} đã có mask. Thay thế?",
+    "Enable generative AI": "Bật AI tạo sinh",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "Khi tắt tùy chọn này, bạn không thể dùng tính năng Tô tạo sinh. Bạn vẫn có thể xóa chữ trên nền đơn sắc.",
     "Generative Fill": "Tô tạo sinh",
     "Generative Fill…": "Tô tạo sinh…",
     "Generative Fill settings": "Cài đặt Tô tạo sinh",

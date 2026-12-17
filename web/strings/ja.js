@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "ベクトルマスク",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "ベクトルマスク。Shift + クリック: 使用しない。Alt + クリック: マスクのみ表示。Cmd + クリック: 選択範囲として読み込む。",
     "{name} already has a mask. Replace it?": "{name} には既にマスクがあります。置き換えますか？",
+    "Enable generative AI": "生成 AI を有効にする",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "オフにすると生成塗りつぶしが使えなくなります。単色の背景にあるテキストは引き続き消去できます。",
     "Generative Fill": "生成塗りつぶし",
     "Generative Fill…": "生成塗りつぶし…",
     "Generative Fill settings": "生成塗りつぶしの設定",

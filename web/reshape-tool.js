@@ -37,7 +37,10 @@
   };
   const genReady = () => Boolean(Gen && Gen.ready(Gen.load()));
   // What fills the part of the page the old bubble no longer covers, when it isn't plain
-  const behind = () => settings.behind || (genReady() ? "generative" : "select");
+  const behind = () => {
+    const way = settings.behind || (genReady() ? "generative" : "select");
+    return way === "generative" && !Gen?.load().enabled ? "select" : way;
+  };
 
   /* ------------------------------ the session ------------------------------ */
 
@@ -603,7 +606,7 @@
       hint.style.color = "var(--muted)";
       hint.textContent = T("Click a bubble to reshape it.");
       bar.appendChild(hint);
-      bar.appendChild(choice("Uncovered page", BEHIND, behind(), (value) => {
+      bar.appendChild(choice("Uncovered page", Gen?.load().enabled ? BEHIND : BEHIND.slice(1), behind(), (value) => {
         settings.behind = value;
         keepSettings();
       }));
@@ -624,7 +627,7 @@
     const fit = button("Fit to text", fitText);
     fit.disabled = !textsOver(s);
     bar.appendChild(fit);
-    bar.appendChild(choice("Uncovered page", BEHIND, behind(), (value) => {
+    bar.appendChild(choice("Uncovered page", Gen?.load().enabled ? BEHIND : BEHIND.slice(1), behind(), (value) => {
       settings.behind = value;
       keepSettings();
     }));

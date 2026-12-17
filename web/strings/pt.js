@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "Máscara vetorial",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "Máscara vetorial. Shift + clique: desativar. Alt + clique: mostrá-la sozinha. Cmd + clique: carregá-la como seleção.",
     "{name} already has a mask. Replace it?": "{name} já tem uma máscara. Substituí-la?",
+    "Enable generative AI": "Ativar a IA generativa",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "Ao desativar esta opção, o preenchimento generativo fica indisponível. Você ainda pode apagar texto em fundos de cor uniforme.",
     "Generative Fill": "Preenchimento generativo",
     "Generative Fill…": "Preenchimento generativo…",
     "Generative Fill settings": "Configurações do preenchimento generativo",

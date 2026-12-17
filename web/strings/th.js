@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "Vector Mask",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "Vector Mask Shift + คลิก: ปิดใช้ Alt + คลิก: แสดงเฉพาะ Mask Cmd + คลิก: โหลดเป็นส่วนที่เลือก",
     "{name} already has a mask. Replace it?": "{name} มี Mask อยู่แล้ว แทนที่หรือไม่",
+    "Enable generative AI": "เปิดใช้ AI เชิงสร้างสรรค์",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "เมื่อปิดตัวเลือกนี้ จะใช้การเติมแบบสร้างสรรค์ไม่ได้ แต่ยังลบข้อความบนพื้นหลังสีเดียวได้",
     "Generative Fill": "เติมแบบสร้างสรรค์",
     "Generative Fill…": "เติมแบบสร้างสรรค์…",
     "Generative Fill settings": "การตั้งค่าเติมแบบสร้างสรรค์",

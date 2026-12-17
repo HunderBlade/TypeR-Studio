@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "Vector Mask",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "Vector mask. Shift + klik: nonaktifkan. Alt + klik: tampilkan mask saja. Cmd + klik: muat sebagai seleksi.",
     "{name} already has a mask. Replace it?": "{name} sudah memiliki mask. Ganti?",
+    "Enable generative AI": "Aktifkan AI generatif",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "Jika dinonaktifkan, Isian Generatif tidak tersedia. Anda tetap bisa menghapus teks pada latar polos.",
     "Generative Fill": "Isian Generatif",
     "Generative Fill…": "Isian Generatif…",
     "Generative Fill settings": "Pengaturan Isian Generatif",

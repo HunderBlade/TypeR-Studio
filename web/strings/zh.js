@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "矢量蒙版",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "矢量蒙版。Shift + 单击：停用。Alt + 单击：单独显示。Cmd + 单击：载入为选区。",
     "{name} already has a mask. Replace it?": "{name} 已有蒙版。要替换吗？",
+    "Enable generative AI": "启用生成式 AI",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "关闭后将无法使用创成式填充。你仍然可以移除纯色背景上的文字。",
     "Generative Fill": "创成式填充",
     "Generative Fill…": "创成式填充…",
     "Generative Fill settings": "创成式填充设置",

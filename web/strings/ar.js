@@ -1164,6 +1164,8 @@ window.TYPER_WEB_STRINGS = Object.assign(window.TYPER_WEB_STRINGS || {}, {
     "Vector Mask": "قناع متجه",
     "Vector mask. Shift + click: disable. Alt + click: show it alone. Cmd + click: load it as a selection.": "قناع متجه. Shift + نقرة: تعطيل. Alt + نقرة: عرضه وحده. Cmd + نقرة: تحميله كتحديد.",
     "{name} already has a mask. Replace it?": "الطبقة {name} لها قناع بالفعل. هل تريد استبداله؟",
+    "Enable generative AI": "تفعيل الذكاء الاصطناعي التوليدي",
+    "When off, Generative Fill is unavailable. You can still remove text on plain backgrounds.": "عند التعطيل، لن تتوفر التعبئة التوليدية. يظل بإمكانك إزالة النص من الخلفيات أحادية اللون.",
     "Generative Fill": "التعبئة التوليدية",
     "Generative Fill…": "التعبئة التوليدية…",
     "Generative Fill settings": "إعدادات التعبئة التوليدية",

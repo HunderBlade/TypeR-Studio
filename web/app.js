@@ -5646,6 +5646,7 @@
     ], panelText("settingsGroupTheme", "Theme"));
     if (Gen) {
       const services = Object.keys(Gen.SERVICES);
+      add("generative", "enabled", "Enable generative AI", ["AI", T("Generative Fill")]);
       add("generative", "service", "Service", services.map(serviceName));
       add("generative", "model", "Model", services.flatMap((id) => Gen.SERVICES[id].models.map(([, name]) => name)));
       add("generative", "quality", "Quality");
@@ -7036,11 +7037,12 @@
   // prompt, or none to take the text out and redraw what it hid. The picture comes from the
   // person's own key, at Google (Gemini) or fal.ai, and lands on a new layer, aligned on the page.
   const gen = { open: false, prompt: "", focus: false };
-  const oneGeneration = (account) => Boolean(account?.oneGeneration && Gen.supportsOneGeneration(account));
+  const generationHidden = () => !Gen || !genAccount().enabled;
+  const oneGeneration = (account) => Boolean(account?.enabled !== false && account?.oneGeneration && Gen.supportsOneGeneration(account));
   const oneGenerationHint = () => T("Save credits by sending the whole page to Nano Banana once. With 10 areas to redraw, you use 1 generation instead of 10. Only selected areas change.");
   const toggleOneGeneration = () => {
     const account = Gen.load();
-    if (!Gen.supportsOneGeneration(account)) return;
+    if (!account.enabled || !Gen.supportsOneGeneration(account)) return;
     account.oneGeneration = !account.oneGeneration;
     if (!Gen.save(account)) toast(keyNotKeptText(), true);
     else refreshDetectedMargin(account);
@@ -7117,6 +7119,8 @@
     let service = saved.service;
     const pane = document.createElement("div");
     pane.className = "settings__pane gensettings";
+    const details = document.createElement("div");
+    details.style.display = "contents";
     const field = (text, control) => {
       const label = document.createElement("label");
       const name = document.createElement("span");
@@ -7335,7 +7339,7 @@
     Gen.refreshPrices(saved).then((changed) => { if (changed && pane.isConnected) showModels(); });
     const used = card();
     used.append(field(T("Service"), serviceSelect), field(T("Model"), modelSelect), price, localLine, qualityField, total);
-    pane.append(used);
+    details.append(used);
     let adobeButton = null;
     if (Gen.SERVICES.adobe) {
       const account = card();
@@ -7405,7 +7409,7 @@
       Gen.adobeStatus().then(showAccount).catch(() => showAccount(null));
       account.append(status, credits, adobeButton, disconnect, hint(T("Session stays on this device; images go directly to Adobe.")));
       const title = heading("Adobe Firefly");
-      pane.append(title, account);
+      details.append(title, account);
       // The Adobe account only shows while Firefly is the service in use
       const showAdobe = () => { title.hidden = account.hidden = service !== "adobe"; };
       serviceSelect.addEventListener("change", showAdobe);
@@ -7510,7 +7514,7 @@
       account.append(status, usage, googleButton, disconnect,
         hint(T("Session stays on this device (temporary chats). Turn off Media Watermark in Gemini's settings.")));
       const title = heading(T("Gemini app"));
-      pane.append(title, account);
+      details.append(title, account);
       // The Google account only shows while the Gemini app is the service in use
       const showGoogle = () => { title.hidden = account.hidden = service !== "gemini"; };
       serviceSelect.addEventListener("change", showGoogle);
@@ -7519,7 +7523,7 @@
     // What comes back brought to the brightness of the page around it
     const switches = document.createElement("div");
     switches.className = "set__card";
-    const addSwitch = (name, description, checked) => {
+    const addSwitch = (name, description, checked, parent = switches) => {
       const input = document.createElement("input");
       input.type = "checkbox";
       input.className = "set__switch";
@@ -7533,9 +7537,13 @@
       title.textContent = name;
       text.append(title, hint(description));
       row.append(text, input);
-      switches.appendChild(row);
+      parent.appendChild(row);
       return input;
     };
+    const enableCard = document.createElement("div");
+    enableCard.className = "set__card";
+    const enabled = addSwitch(T("Enable generative AI"), T("When off, Generative Fill is unavailable. You can still remove text on plain backgrounds."), saved.enabled, enableCard);
+    pane.append(enableCard, details);
     const onceSwitch = addSwitch(T("One Generation"), oneGenerationHint(), saved.oneGeneration);
     const advanced = document.createElement("details");
     advanced.className = "gensettings__advanced";
@@ -7589,11 +7597,11 @@
     onceSwitch.addEventListener("change", showOnce);
     showModels();
     const tonesSwitch = addSwitch(T("Match the page's tones"), T("Adapts the generated area's brightness to the page."), saved.matchTones !== false);
-    pane.appendChild(switches);
+    details.appendChild(switches);
     // The keys, one per service
     const keysTitle = heading(T("API keys"));
     const keysCard = card();
-    pane.append(keysTitle, keysCard);
+    details.append(keysTitle, keysCard);
     const keyInputs = {};
     Object.keys(Gen.SERVICES).filter((name) => !Gen.isLocal(name) && !Gen.SERVICES[name].account).forEach((name) => {
       const one = Gen.SERVICES[name];
@@ -7623,7 +7631,7 @@
     // Other models, by their slug
     const otherTitle = heading(T("Other models"));
     const otherCard = card();
-    pane.append(otherTitle, otherCard);
+    details.append(otherTitle, otherCard);
     const list = document.createElement("ul");
     list.className = "gensettings__models";
     const showCustom = () => {
@@ -7704,11 +7712,15 @@
     };
     serviceSelect.addEventListener("change", showApiSections);
     showApiSections();
+    const showOptions = () => { details.hidden = !enabled.checked; };
+    enabled.addEventListener("change", showOptions);
+    showOptions();
     return {
       pane,
       // Resolve against the live draft. If the setting is unavailable, show a path
       // through a compatible service and model without switching either automatically.
       searchTarget: (id) => {
+        if (!enabled.checked || id === "enabled") return [enabled];
         const controls = { model: modelSelect, quality: qualitySelect, once: onceSwitch, prompt, tones: tonesSwitch, keys: keyInputs[service] || Object.values(keyInputs)[0], other: slugInput };
         const target = controls[id] || serviceSelect;
         if (!target.closest("[hidden]")) {
@@ -7727,6 +7739,7 @@
       },
       dispose: () => listeners.abort(),
       focusKey: () => {
+        if (!enabled.checked) return enabled.focus();
         if (service === "adobe" && adobeButton && !adobeButton.hidden) adobeButton.focus();
         if (service === "gemini" && googleButton && !googleButton.hidden) googleButton.focus();
         const input = keyInputs[service];
@@ -7735,10 +7748,26 @@
       save: () => {
         Object.keys(keyInputs).forEach((name) => { keys[name] = keyInputs[name].value.trim(); });
         models[service] = modelSelect.value;
-        const account = { service, keys, models, custom, quality, matchTones: tonesSwitch.checked, oneGeneration: onceSwitch.checked, oneGenerationPrompt: override() };
+        const account = { enabled: enabled.checked, service, keys, models, custom, quality, matchTones: tonesSwitch.checked, oneGeneration: onceSwitch.checked, oneGenerationPrompt: override() };
         if (!Gen.save(account)) toast(keyNotKeptText(), true);
-        else if (oneGeneration(saved) !== oneGeneration(account)) refreshDetectedMargin(account);
-        genAccountRead.at = -Infinity;
+        else {
+          genAccountRead.at = -Infinity;
+          if (oneGeneration(saved) !== oneGeneration(account)) refreshDetectedMargin(account);
+          if (saved.enabled !== account.enabled) {
+            gen.open = gen.focus = false;
+            if (!account.enabled) {
+              if (textBatch?.account) finishTextBatch(textBatch, true);
+              for (const job of genJobs.slice()) {
+                if (["waiting", "failed", "done"].includes(job.state)) dropJob(job);
+                else job.controller.abort();
+              }
+            }
+            renderGenTray();
+            window.TypeRTouch?.detectionChanged();
+            renderOptions();
+            schedule(false);
+          }
+        }
       },
     };
   };
@@ -7925,7 +7954,7 @@
   const startJobs = () => {
     // A page closed before its turn came: nothing to wait for
     genJobs.slice().forEach((job) => {
-      if (!app.docs.includes(job.doc)) {
+      if (!app.docs.includes(job.doc) || generationHidden()) {
         if (job.state === "waiting") dropJob(job);
         else if (job.state === "drawing") job.controller.abort();
       }
@@ -7969,7 +7998,7 @@
   };
   // A generation asked for by another tool (the Bubble Reshaper): its own selection and prompt
   const generateIn = async (selection, prompt, name, hide) => {
-    if (!Gen || pixelsOnly()) return false;
+    if (generationHidden() || pixelsOnly()) return false;
     const doc = app.doc;
     if (!doc || !selection) return false;
     let account = Gen.load();
@@ -7986,7 +8015,7 @@
     return true;
   };
   const runGenerative = async () => {
-    if (!Gen || pixelsOnly()) return;
+    if (generationHidden() || pixelsOnly()) return;
     const doc = app.doc;
     const selection = doc && doc.state.selection;
     if (!selection || doc.state.quickMask) return;
@@ -8369,6 +8398,7 @@
     const selection = doc && doc.state.selection;
     if (!selection || doc.state.quickMask) return;
     const account = Gen && Gen.load();
+    if (!account?.enabled && which !== "plain") return;
     const { plain, targets } = removalTargets(doc, which, account, selection);
     if (!plain.length && !targets.length) {
       toast(which === "art" ? T("No text over the art in the selection.") : which === "plain" ? T("No text on a plain background in the selection.") : T("Nothing to fill."));
@@ -8570,12 +8600,17 @@
     null, batchItem(),
   ];
   // Remove Text in the selection's bar, its menu for the part to take
-  const removeTextButton = () => {
+  const removeTextButton = (plainOnly = false) => {
     const main = document.createElement("button");
     main.type = "button";
     main.className = "ctxbar__gen";
     main.innerHTML = ICON.clean;
     main.append(T("Remove Text"));
+    if (plainOnly) {
+      main.title = T("Only on Plain Backgrounds");
+      main.addEventListener("click", () => removeText("plain"));
+      return [main];
+    }
     main.title = oneGeneration(Gen.load()) ? oneGenerationHint() : T("Plain backgrounds are filled at once, the art is redrawn by Generative Fill");
     main.addEventListener("click", () => removeText("all"));
     const more = moreButton(T("Remove Text options"), () => [
@@ -8746,7 +8781,7 @@
         actions.className = "gentray__actions";
         if (job.state === "failed") {
           if (job.kind === "key" || job.kind === "nokey" || job.kind === "adobeauth" || job.kind === "googleauth") actions.appendChild(iconButton("key", T("Generative Fill settings"), false, () => generativeSettings()));
-          if (app.docs.includes(job.doc)) {
+          if (Gen.load().enabled && app.docs.includes(job.doc)) {
             actions.appendChild(iconButton("redo", T("Try again"), false, () => {
               // Retrying a whole page must never send it to a different service.
               const current = Gen.load();
@@ -8806,7 +8841,7 @@
   };
   // Edit > Generative Fill…: the bar's prompt, or a dialog where the bar isn't shown
   const openGenerative = async () => {
-    if (!Gen || !hasSelection() || pixelsOnly()) return;
+    if (!Gen?.load().enabled || !hasSelection() || pixelsOnly()) return;
     if (settings.taskBar && !Shell.touch) {
       gen.open = true;
       gen.focus = true;
@@ -8879,6 +8914,11 @@
     }
     if (TextMask && !textSelection() && !gen.open && !maskPainting()) taskBar.append(detectButton(), separator());
     if (!Gen || (step && !app.doc.state.selection)) {
+      taskBar.append(deselect, separator(), hide);
+      return;
+    }
+    if (generationHidden()) {
+      if (textSelection()) taskBar.append(...removeTextButton(true), separator());
       taskBar.append(deselect, separator(), hide);
       return;
     }
@@ -8960,7 +9000,7 @@
       return;
     }
     const account = Gen && genAccount();
-    const key = JSON.stringify(["selection", textSelection(), tokenOf(textStep()), gen.open, settings.spellcheck, Boolean(Gen), Boolean(Gen) && [account.service, Gen.modelOf(account), account.custom, account.oneGeneration]]);
+    const key = JSON.stringify(["selection", textSelection(), tokenOf(textStep()), gen.open, settings.spellcheck, account?.enabled, Boolean(Gen) && [account.service, Gen.modelOf(account), account.custom, account.oneGeneration]]);
     if (key !== taskBarKey) {
       const typing = taskBar.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
       taskBarKey = key;
@@ -9085,7 +9125,7 @@
   // The pages, what to remove and with which model; resolves with the choice, or null
   const askTextBatch = (preset) => new Promise((resolve) => {
     const saved = textBatchSaved();
-    const account = Gen ? Gen.load() : null;
+    const account = generationHidden() ? null : Gen.load();
     const body = document.createElement("div");
     body.className = "tbatch";
     const intro = document.createElement("p");
@@ -9203,11 +9243,11 @@
       sync();
     });
     list.addEventListener("change", sync);
-    const choices = Gen ? modelChoices(account) : [];
-    const current = Gen ? `${account.service}|${Gen.modelOf(account)}` : "";
-    const fields = [{ id: "which", label: T("Text to remove"), value: Gen ? (["all", "art", "plain"].includes(saved.which) ? saved.which : "all") : "plain", options: Gen ? [["all", T("All the text")], ["art", T("Only Over the Art (Generative Fill)")], ["plain", T("Only on Plain Backgrounds")]] : [["plain", T("Only on Plain Backgrounds")]] }];
-    if (Gen) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices });
-    if (Gen) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Nano Banana receives the whole page once. Only selected areas change.") });
+    const choices = account ? modelChoices(account) : [];
+    const current = account ? `${account.service}|${Gen.modelOf(account)}` : "";
+    const fields = [{ id: "which", label: T("Text to remove"), value: account ? (["all", "art", "plain"].includes(saved.which) ? saved.which : "all") : "plain", options: account ? [["all", T("All the text")], ["art", T("Only Over the Art (Generative Fill)")], ["plain", T("Only on Plain Backgrounds")]] : [["plain", T("Only on Plain Backgrounds")]] }];
+    if (account) fields.push({ id: "model", label: T("Generative Fill"), value: choices.some(([id]) => id === saved.model) ? saved.model : current, options: choices });
+    if (account) fields.push({ id: "once", type: "checkbox", checked: account.oneGeneration, label: T("One Generation"), hint: () => T("Nano Banana receives the whole page once. Only selected areas change.") });
     const answer = (values, review) => {
       const docs = pages.filter(({ box, doc, ref }) => box.checked && (ref ? chapter && chapter.pages.includes(ref) : app.docs.includes(doc))).map(({ doc, ref }) => (ref ? { ref } : { doc }));
       if (!values || !docs.length) {
@@ -9217,7 +9257,7 @@
       const which = inputs.which.value;
       const model = inputs.model ? inputs.model.value : "";
       try {
-        window.localStorage.setItem(TEXT_BATCH_STORE, JSON.stringify({ which, model }));
+        if (account) window.localStorage.setItem(TEXT_BATCH_STORE, JSON.stringify({ which, model }));
       } catch (error) {
         // Asked again next time
       }
@@ -9290,7 +9330,8 @@
     // still allows the browser to ask
     await allowBatchSaves(choice.docs.filter((item) => item.ref).map((item) => item.ref));
     let account = null;
-    if (Gen && choice.which !== "plain") {
+    if (choice.which !== "plain") {
+      if (!Gen?.load().enabled) return;
       account = accountFor(choice.model, choice.once);
       // One Generation may finish every page locally, even without credentials.
       if (!oneGeneration(account) && !Gen.ready(account)) {
@@ -23719,8 +23760,8 @@
       { label: "Fill with Foreground Colour", keys: "Alt+Backspace", enabled: () => hasSelection() || Boolean(maskPainting()) || fillsTexts(), action: () => fillSelectionCheck(toRgb(app.fg)) },
       { label: "Fill with Background Colour", keys: "Cmd+Backspace", enabled: () => hasSelection() || Boolean(maskPainting()) || fillsTexts(), action: () => fillSelectionCheck(toRgb(app.bg)) },
       { label: "Content-Aware Fill…", keys: "Shift+Backspace", enabled: hasSelection, action: contentAwareFill },
-      { label: "Generative Fill…", enabled: () => Boolean(Gen) && hasSelection(), action: openGenerative },
-      ...(Gen ? [{ label: "One Generation", keys: "Alt+Shift+G", enabled: () => Gen.supportsOneGeneration(genAccount()), check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
+      { label: "Generative Fill…", hidden: generationHidden, enabled: () => !generationHidden() && hasSelection(), action: openGenerative },
+      ...(Gen ? [{ label: "One Generation", keys: "Alt+Shift+G", hidden: generationHidden, enabled: () => !generationHidden() && Gen.supportsOneGeneration(genAccount()), check: () => oneGeneration(genAccount()), action: toggleOneGeneration }] : []),
       ...(TextMask ? [{ label: "Remove Text on Several Pages…", enabled: hasDoc, action: startTextBatch }] : []),
       { label: "Clear", keys: "Backspace", enabled: () => hasSelection() || hasLayer(), action: () => clearOrDelete() },
       // What the Pen's path becomes (pen.js): also in the Pen's options bar, and on a right click
@@ -24275,7 +24316,7 @@
       const moreBody = more ? make("div", "sk__more-body", more) : null;
       const placeOf = (featured) => (more && !featured ? moreBody : list);
       [true, false].forEach((featured) => SHORTCUT_GROUPS.forEach(([group]) => {
-        const rows = SHORTCUTS.filter((one) => one.group === group && (words ? shortcutName(one.item).toLowerCase().includes(words) || valueOf(one).toLowerCase().includes(words) : featuredShortcut(one) === featured));
+        const rows = SHORTCUTS.filter((one) => one.group === group && !one.item.hidden?.() && (words ? shortcutName(one.item).toLowerCase().includes(words) || valueOf(one).toLowerCase().includes(words) : featuredShortcut(one) === featured));
         if (!rows.length || (words && !featured)) return;
         const host = placeOf(featured);
         make("div", "sk__group", host, T(group));
@@ -24924,6 +24965,7 @@
         item.row.disabled = !item.submenu.some((sub) => sub && (!sub.enabled || sub.enabled()));
         return;
       }
+      if (item.hidden) item.row.hidden = item.hidden();
       item.row.disabled = item.enabled ? !item.enabled() : false;
       // Keys that another part sets: TypeR's, from its own settings
       if (item.shownKeys) item.keysEl.textContent = item.shownKeys();
@@ -25055,7 +25097,7 @@
   const searchCommands = () => {
     const found = [];
     const add = (item, place) => {
-      if (!item || item.submenu || item === searchItem || item.mouse !== undefined) return;
+      if (!item || item.hidden?.() || item.submenu || item === searchItem || item.mouse !== undefined) return;
       const entry = { item, place, name: menuLabel(item), english: item.label, keys: item.keys ? keyLabel(item.keys) : item.shownKeys ? item.shownKeys() : "" };
       if (item.label === "Settings…") entry.aliases = settingsAliases.split("|");
       if (item.label === "Keyboard Shortcuts") entry.context = [place, T("Settings"), "Settings", settingsAliases].join("|");

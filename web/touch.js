@@ -942,6 +942,7 @@
     if (filters) view.append(filters);
     if (detect.selected()) {
       for (const [mode, title] of [["plain", "Only on Plain Backgrounds"], ["all", "Remove All Text"], ["art", "Only Over the Art (Generative Fill)"]]) {
+        if (mode !== "plain" && !window.TypeRGenerative?.load().enabled) continue;
         view.append(row(T(title), () => { closeSheet(); detect.remove(mode); }, !app.doc?.state.selection, "clean"));
       }
     }
@@ -972,7 +973,7 @@
     detect && action("clean", T(detect.selected() ? "Remove Text" : "Detect Text"), () => openSheet("detection")),
     action("paste", T("Paste the line"), () => pressInPanel('[data-tour="paste"]'), "tact--main tpaste-line"),
     // Right after the paste: a sound effect selected is most often to be taken out of the art
-    window.TypeRGenerative ? action("sparkles", T("Generative Fill"), () => runMenu("Edit", "Generative Fill…")) : null,
+    window.TypeRGenerative?.load().enabled ? action("sparkles", T("Generative Fill"), () => runMenu("Edit", "Generative Fill…")) : null,
     action("inverse", T("Inverse"), () => runMenu("Select", "Inverse")),
     action("grow", T("Expand…"), () => runMenu("Select", "Expand…")),
     action("shrink", T("Contract…"), () => runMenu("Select", "Contract…")),
@@ -1358,7 +1359,7 @@
       if (group === "Window" || group === "TypeR") return;
       // A submenu's items come in its place, named after it
       const flat = items.flatMap((item) => (item && item.submenu ? item.submenu.filter(Boolean).map((sub) => ({ sub, parent: item })) : [item && { sub: item }]));
-      const shown = flat.filter((entry) => !entry || (!OUT_OF_PLACE.has(entry.sub.label) && !(entry.sub.label === "Use Installed Fonts…" && !Fonts.canListInstalled())));
+      const shown = flat.filter((entry) => !entry || (!entry.sub.hidden?.() && !OUT_OF_PLACE.has(entry.sub.label) && !(entry.sub.label === "Use Installed Fonts…" && !Fonts.canListInstalled())));
       const list = el("div", "tgroup__list");
       shown.forEach((entry) => {
         if (!entry) return;
